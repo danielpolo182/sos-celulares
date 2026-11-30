@@ -10,6 +10,7 @@ import { transcreverMensagemDeAudio } from './transcricao'
 import { escalateToHuman } from './escalate'
 import { sendMessage, variantesDeTelefone, WaConfig } from './send'
 import { MidiaSalva } from './media'
+import { deveCalar } from './encerramento'
 
 export type MidiaRecebida = { id: string; mime_type?: string; caption?: string; filename?: string; link?: string }
 
@@ -259,9 +260,17 @@ export async function processarMensagem(
         return
       }
 
+      // O cliente só confirmou, agradeceu ou se despediu e a loja não deixou pergunta em aberto:
+      // a conversa termina com a mensagem dele, sem chamar a IA
+      if (norm.tipo !== 'imagem' && await soConfirmouDesdeAUltimaDaLoja(supabase, conversaId)) {
+        await rastro('não respondeu: o cliente só confirmou ou se despediu, e não havia pergunta em aberto')
+        return
+      }
+
       await rastro('lendo a mensagem e preparando a resposta')
-      const { resposta, escalou, ferramentas } = await processBot(texto, telefone, conversaId, supabase, ctx.filialId, ctx.envio)
+      const { resposta, escalou, calar, ferramentas } = await processBot(texto, telefone, conversaId, supabase, ctx.filialId, ctx.envio)
       const usou = ferramentas.length ? ' (usou: ' + ferramentas.join(', ') + ')' : ''
+      if (calar) { await rastro('não respondeu: o agente entendeu que a conversa estava encerrada' + usou); return }
 
       // A resposta leva alguns segundos: nesse tempo o cliente pode ter escrito de novo ou alguém da loja pode ter assumido
       if (!(await ehAMaisRecente())) { await rastro('resposta descartada: o cliente mandou outra mensagem enquanto o agente respondia' + usou); return }
@@ -291,6 +300,32 @@ export async function processarMensagem(
   // agente trabalha em seguida; sem ele (webhook da Meta), tudo roda antes da resposta.
   if (ctx.depois) ctx.depois(depoisDeGravar)
   else await depoisDeGravar()
+}
+
+const MENSAGENS_PARA_O_ENCERRAMENTO = 12
+
+/**
+ * Tudo o que o cliente escreveu desde a última mensagem da loja é confirmação ou despedida,
+ * e essa última mensagem não deixou pergunta em aberto. Em dúvida (erro de leitura, foto,
+ * conversa sem mensagem da loja) devolve false e o agente responde como sempre.
+ */
+async function soConfirmouDesdeAUltimaDaLoja(supabase: SupabaseClient, conversaId: string): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('wa_mensagens')
+    .select('direcao, conteudo, tipo')
+    .eq('conversa_id', conversaId)
+    .order('criado_em', { ascending: false })
+    .limit(MENSAGENS_PARA_O_ENCERRAMENTO)
+  if (error || !data) return false
+
+  const doCliente: string[] = []
+  for (const m of data) {
+    if (m.direcao === 'saida') return deveCalar(doCliente, m.conteudo as string | null)
+    // Foto, vídeo ou documento do cliente sempre pedem leitura
+    if (!['texto', 'audio'].includes((m.tipo as string | null) ?? 'texto')) return false
+    doCliente.push((m.conteudo as string | null) ?? '')
+  }
+  return false
 }
 
 /**

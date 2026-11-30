@@ -7,6 +7,7 @@ import { createClient } from '@/lib/supabase/server'
 import { processBot, Simulacao } from '@/lib/whatsapp/bot'
 import { buscarConfigEnvio } from '@/lib/whatsapp/config'
 import { WaConfig } from '@/lib/whatsapp/send'
+import { deveCalar } from '@/lib/whatsapp/encerramento'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -36,11 +37,20 @@ export async function POST(req: Request) {
   const simulacao: Simulacao = { mensagens, perguntas: [], passos: [] }
   const inicio = Date.now()
   const segundos = () => Math.round((Date.now() - inicio) / 100) / 10
+
+  // O mesmo filtro do atendimento real: confirmação ou despedida depois de uma mensagem sem pergunta não é respondida
+  const ultimaDoAgente = mensagens.map(m => m.de).lastIndexOf('agente')
+  if (ultimaDoAgente >= 0 && deveCalar(mensagens.slice(ultimaDoAgente + 1).map(m => m.texto), mensagens[ultimaDoAgente].texto)) {
+    return NextResponse.json({
+      resposta: '', escalou: false, calar: true, ferramentas: [], perguntasAoResponsavel: [],
+      passos: ['não respondeu: o cliente só confirmou ou se despediu, e não havia pergunta em aberto (a IA não foi chamada)'], segundos: segundos(),
+    })
+  }
   try {
     const envio = (await buscarConfigEnvio(supabase, filialId)) ?? ({} as WaConfig)
     const r = await processBot(mensagens[mensagens.length - 1].texto, TELEFONE_DE_TESTE, 'simulacao', supabase, filialId, envio, simulacao)
     return NextResponse.json({
-      resposta: r.resposta, escalou: r.escalou, ferramentas: r.ferramentas,
+      resposta: r.resposta, escalou: r.escalou, calar: r.calar, ferramentas: r.ferramentas,
       perguntasAoResponsavel: simulacao.perguntas, passos: simulacao.passos, segundos: segundos(),
     })
   } catch (e) {

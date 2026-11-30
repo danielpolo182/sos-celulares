@@ -13,6 +13,7 @@ import { enviarMaterial, listarMateriais } from './materiais'
 import { consultarTabelaDePrecos } from './precos'
 import { WA_MEDIA_BUCKET } from './media'
 import { contextoDeDataParaOAgente } from '@/lib/feriados'
+import { MARCA_SILENCIO, pediuSilencio } from './encerramento'
 
 // Modelo rápido e de baixo custo, adequado ao volume de um atendimento por
 // mensagem. WA_BOT_MODEL troca por um mais capaz sem mexer no código.
@@ -430,7 +431,7 @@ export async function processBot(
   filialId: string,
   envio: WaConfig,
   simulacao?: Simulacao
-): Promise<{ resposta: string; escalou: boolean; ferramentas: string[] }> {
+): Promise<{ resposta: string; escalou: boolean; calar: boolean; ferramentas: string[] }> {
   const ferramentas: string[] = []
   const [{ data: waConfig }, loja, materiais, configBot] = await Promise.all([
     supabase.from('wa_config').select('bot_prompt').eq('filial_id', filialId).maybeSingle(),
@@ -487,7 +488,7 @@ Fotos e áudios:
 Como você atende:
 - Você responde pelo WhatsApp, em português do Brasil, com tom cordial e direto, sem markdown. No máximo um emoji por mensagem.
 - Mensagens curtas, como as de uma pessoa atendendo pelo celular: no máximo três frases curtas, além da lista de preços quando houver. Isto vale mesmo que as instruções acima peçam mais detalhes.
-- Responda só o que foi perguntado e termine com uma única pergunta ou convite curto. O resto fica para quando o cliente perguntar:
+- Responda só o que foi perguntado. Enquanto o assunto estiver em aberto, termine com uma única pergunta ou convite curto. Depois que estiver combinado ou resolvido, não acrescente convite nem repita "qualquer dúvida é só chamar": isso vale mesmo que as instruções acima peçam para sempre encerrar com um convite. O resto fica para quando o cliente perguntar:
   - horário de atendimento e endereço: só se ele perguntar, ou se falar em ir à loja num momento em que ela está fechada;
   - formas de pagamento: junto do preço diga apenas "em até 10x sem juros"; a lista completa só se ele perguntar como pode pagar;
   - prazo do reparo: só se ele perguntar.
@@ -500,6 +501,12 @@ Como você atende:
 - Não escreva correções sobre o que você disse antes ("preciso corrigir", "desculpe a confusão"), a não ser que o cliente aponte um erro. Nunca corrija, questione nem peça desculpas por uma informação que veio do responsável: o que ele respondeu está certo.
 - O aplicativo da loja às vezes envia sozinho uma mensagem de ausência ou de saudação, que aparece na conversa como se fosse sua. Não comente essa mensagem e não use o horário que ela cita.
 - Enquanto espera uma resposta do responsável, continue ajudando no que o cliente perguntar. Não repita "ainda estou aguardando" a cada mensagem; diga isso só se ele cobrar o que está pendente.
+
+Quando não responder:
+- A última palavra não precisa ser sua. Se a mensagem do cliente for só confirmação, agradecimento ou despedida ("ok", "tá bom", "então tá", "combinado", "obrigado", "valeu", "até mais", um emoji), você não deixou pergunta em aberto e não há nada novo para informar, responda APENAS com: ${MARCA_SILENCIO}
+- Com ${MARCA_SILENCIO} o sistema não envia nada e a conversa termina com a mensagem do cliente. Não escreva mais nada junto.
+- Não use ${MARCA_SILENCIO} quando o cliente perguntou alguma coisa, respondeu a uma pergunta sua, ou trouxe informação que muda o atendimento (modelo, defeito, horário em que vem, desistência).
+- Se você já se despediu nesta conversa e o cliente respondeu de novo sem assunto novo, use ${MARCA_SILENCIO}: não se despeça duas vezes.
 
 Reclamação de um reparo já feito (garantia):
 - Quando o cliente disser que um serviço feito na loja voltou a dar problema (tela descolando ou com falha no toque, bateria que não segura, aparelho que não carrega, peça solta), trate como pedido de garantia.
@@ -574,12 +581,18 @@ Se o cliente pedir para falar com uma pessoa, ou estiver irritado com o atendime
 
   const resposta = textoDa(response)
 
-  // Sem texto utilizável, recusa do modelo ou ferramentas além do limite: passa para uma pessoa
-  if (!resposta || response.stop_reason === 'tool_use' || response.stop_reason === 'refusal' || resposta.includes('[HUMANO]')) {
-    return { resposta: resposta.replace('[HUMANO]', '').trim(), escalou: true, ferramentas }
+  // O agente entendeu que a conversa acabou: nada é enviado e ninguém é chamado.
+  // Pedido de pessoa vale mais que o silêncio, se os dois vierem juntos.
+  if (pediuSilencio(resposta) && response.stop_reason !== 'tool_use' && !resposta.includes('[HUMANO]')) {
+    return { resposta: '', escalou: false, calar: true, ferramentas }
   }
 
-  return { resposta, escalou: false, ferramentas }
+  // Sem texto utilizável, recusa do modelo ou ferramentas além do limite: passa para uma pessoa
+  if (!resposta || response.stop_reason === 'tool_use' || response.stop_reason === 'refusal' || resposta.includes('[HUMANO]')) {
+    return { resposta: resposta.replace('[HUMANO]', '').trim(), escalou: true, calar: false, ferramentas }
+  }
+
+  return { resposta, escalou: false, calar: false, ferramentas }
 }
 
 /**
