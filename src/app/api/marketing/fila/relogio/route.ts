@@ -1,17 +1,23 @@
 // src/app/api/marketing/fila/relogio/route.ts
-// Relógio da fila de aprovação: publica no Instagram o que foi aprovado e já está na hora.
+// Relógio da fila de aprovação: publica no Instagram o que foi aprovado e já está na hora
+// e, uma vez por hora, guarda as métricas do Instagram (metricas.ts).
 // Chamado a cada 5 minutos pelo pg_cron do Supabase, sem sessão; exige o FILA_RELOGIO_SECRET (ou o CRON_SECRET).
 // Chamar à toa não faz nada, e duas chamadas ao mesmo tempo não publicam em dobro (ver publicar.ts).
 import { NextRequest, NextResponse } from 'next/server'
 import { clienteDeServico } from '@/lib/whatsapp/notify'
 import { tocarRelogio } from '@/lib/marketing/publicar'
 import { depsReais } from '@/lib/marketing/publicar-deps'
+import { coletar } from '@/lib/marketing/metricas'
+import { depsDeMetricas } from '@/lib/marketing/metricas-deps'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 
 // Para de começar itens novos aqui, para a rota terminar dentro do limite de 60 s
 const TEMPO_MAXIMO_MS = 45_000
+// A coleta de métricas só começa se a publicação terminou cedo, e para antes do limite da rota
+const COMECAR_METRICAS_ATE_MS = 25_000
+const LIMITE_DA_ROTA_MS = 52_000
 
 export async function GET(request: NextRequest) {
   // Aceita o segredo próprio do relógio (FILA_RELOGIO_SECRET) ou o CRON_SECRET das rotinas da Vercel.
@@ -27,12 +33,27 @@ export async function GET(request: NextRequest) {
   const token = process.env.INSTAGRAM_TOKEN
   if (!token) return NextResponse.json({ ok: false, erro: 'INSTAGRAM_TOKEN não configurado' })
 
+  const inicio = Date.now()
+  const supabase = clienteDeServico()
+  let resumo: Awaited<ReturnType<typeof tocarRelogio>>
   try {
-    const resumo = await tocarRelogio(depsReais(clienteDeServico(), token), TEMPO_MAXIMO_MS)
+    resumo = await tocarRelogio(depsReais(supabase, token), TEMPO_MAXIMO_MS)
     console.log('[fila] relógio', JSON.stringify(resumo))
-    return NextResponse.json({ ok: true, ...resumo })
   } catch (e) {
     console.error('[fila] relógio falhou:', e instanceof Error ? e.message : e)
     return NextResponse.json({ ok: false, erro: 'Não consegui consultar a fila.' }, { status: 500 })
   }
+
+  // Métricas do Instagram, uma vez por hora, só com tempo de sobra e sempre depois de publicar.
+  // Erro aqui (tabela ainda não criada, Meta fora do ar) fica no log e não muda a resposta do relógio.
+  let metricas: Awaited<ReturnType<typeof coletar>> | null = null
+  if (Date.now() - inicio <= COMECAR_METRICAS_ATE_MS) {
+    try {
+      metricas = await coletar(depsDeMetricas(supabase, token), LIMITE_DA_ROTA_MS - (Date.now() - inicio))
+      if (metricas.lojas) console.log('[fila] métricas', JSON.stringify(metricas))
+    } catch (e) {
+      console.error('[fila] métricas falharam:', e instanceof Error ? e.message : e)
+    }
+  }
+  return NextResponse.json({ ok: true, ...resumo, ...(metricas?.lojas ? { metricas } : {}) })
 }

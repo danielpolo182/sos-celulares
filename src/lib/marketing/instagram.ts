@@ -88,6 +88,60 @@ export async function linkDaMidia(midiaId: string, token: string): Promise<strin
   }
 }
 
+// ---------- métricas (só leitura; pedem a permissão instagram_manage_insights) ----------
+// Formatos conferidos lendo a conta em 02/12/2026. Devolvem a resposta crua: quem interpreta é metricas.ts.
+
+type MidiaListada = { id: string; produto: 'STORY' | 'REELS' | 'FEED'; tipo: string; publicadoEm: string; link: string | null }
+const CAMPOS_DA_MIDIA = 'id,media_type,media_product_type,timestamp,permalink'
+
+function midiasDaResposta(r: Record<string, unknown>, story: boolean): MidiaListada[] {
+  const linhas = (Array.isArray(r.data) ? r.data : []) as Record<string, unknown>[]
+  return linhas.filter((m) => m.id && m.timestamp).map((m) => ({
+    id: String(m.id),
+    produto: story ? 'STORY' : m.media_product_type === 'REELS' ? 'REELS' : 'FEED',
+    tipo: String(m.media_type ?? ''),
+    publicadoEm: String(m.timestamp),
+    link: typeof m.permalink === 'string' ? m.permalink : null,
+  }))
+}
+
+/** Seguidores, seguindo e número de publicações da conta, agora. */
+export async function resumoDaConta(igId: string, token: string): Promise<{ seguidores: number; seguindo: number; publicacoes: number }> {
+  const r = await chamar('GET', soDigitos(igId), token, { fields: 'followers_count,follows_count,media_count' })
+  return { seguidores: Number(r.followers_count ?? 0), seguindo: Number(r.follows_count ?? 0), publicacoes: Number(r.media_count ?? 0) }
+}
+
+/** Os stories que estão no ar (a Meta só lista os das últimas 24 h). */
+export async function storiesNoAr(igId: string, token: string): Promise<MidiaListada[]> {
+  return midiasDaResposta(await chamar('GET', `${soDigitos(igId)}/stories`, token, { fields: CAMPOS_DA_MIDIA, limit: '100' }), true)
+}
+
+/** As últimas publicações do feed (posts, carrosséis e Reels). */
+export async function midiasRecentes(igId: string, max: number, token: string): Promise<MidiaListada[]> {
+  return midiasDaResposta(await chamar('GET', `${soDigitos(igId)}/media`, token, { fields: CAMPOS_DA_MIDIA, limit: String(max) }), false)
+}
+
+export function metricasDaMidia(midiaId: string, metricas: string[], token: string) {
+  return chamar('GET', `${soDigitos(midiaId)}/insights`, token, { metric: metricas.join(',') })
+}
+
+/** Navegação do story dividida em avançou, voltou, saiu e pulou para o próximo perfil. */
+export function navegacaoDoStory(midiaId: string, token: string) {
+  return chamar('GET', `${soDigitos(midiaId)}/insights`, token, { metric: 'navigation', breakdown: 'story_navigation_action_type' })
+}
+
+/** Totais da conta entre `desde` e `ate` (segundos). Com `por`, vêm divididos (media_product_type, follow_type). */
+export function totaisDaConta(igId: string, desde: number, ate: number, metricas: string[], token: string, por?: string) {
+  return chamar('GET', `${soDigitos(igId)}/insights`, token, {
+    metric: metricas.join(','), period: 'day', metric_type: 'total_value', since: String(desde), until: String(ate), ...(por ? { breakdown: por } : {}),
+  })
+}
+
+/** Novos seguidores no período (a Meta só guarda os últimos 30 dias e não dá o dia corrente). */
+export function novosSeguidores(igId: string, desde: number, ate: number, token: string) {
+  return chamar('GET', `${soDigitos(igId)}/insights`, token, { metric: 'follower_count', period: 'day', since: String(desde), until: String(ate) })
+}
+
 /** Texto para mostrar ao Daniel quando a publicação falha. */
 export function mensagemParaTela(e: unknown): string {
   if (e instanceof ErroMeta) {
