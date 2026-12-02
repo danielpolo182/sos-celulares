@@ -6,7 +6,7 @@
 // Módulo sem dependências do projeto: conferir-metricas.mjs o carrega direto.
 
 export const INTERVALO_COLETA_MIN = 55     // o relógio toca a cada 5 min; isto dá uma coleta por hora
-export const DIAS_PARA_TRAS = 30           // até onde a coleta volta para preencher dias da conta que faltam
+export const DIAS_PARA_TRAS = 35           // até onde a coleta volta para preencher dias que faltam (5 janelas de 7 dias da aba Resultados)
 export const DIAS_NOVOS_POR_COLETA = 6     // quantos dias antigos preenche por coleta (o histórico completa em poucas horas)
 export const MIDIAS_DO_FEED = 20           // últimas publicações do feed olhadas a cada coleta
 export const DIAS_DE_FEED = 60             // publicação mais velha que isto já não muda: para de ser lida

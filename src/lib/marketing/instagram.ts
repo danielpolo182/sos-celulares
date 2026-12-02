@@ -142,6 +142,13 @@ export function novosSeguidores(igId: string, desde: number, ate: number, token:
   return chamar('GET', `${soDigitos(igId)}/insights`, token, { metric: 'follower_count', period: 'day', since: String(desde), until: String(ate) })
 }
 
+/** Seguidores por cidade, agora (a Meta entrega as cidades com mais seguidores). */
+export function cidadesDosSeguidores(igId: string, token: string) {
+  return chamar('GET', `${soDigitos(igId)}/insights`, token, {
+    metric: 'follower_demographics', period: 'lifetime', metric_type: 'total_value', breakdown: 'city',
+  })
+}
+
 /** Texto para mostrar ao Daniel quando a publicação falha. */
 export function mensagemParaTela(e: unknown): string {
   if (e instanceof ErroMeta) {

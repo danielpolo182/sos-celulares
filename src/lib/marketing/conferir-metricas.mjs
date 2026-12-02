@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import {
   deveColetar, diaDaMeta, janelaDoDia, diasParaColetar, lerMetricas, lerDivisao, poucosEspectadores, coletar,
-  METRICAS, INTERVALO_COLETA_MIN,
+  METRICAS, INTERVALO_COLETA_MIN, DIAS_PARA_TRAS,
 } from './metricas.ts'
 
 let feitos = 0
@@ -38,9 +38,10 @@ await caso('dias a coletar: hoje e ontem sempre; dias antigos só os que faltam,
   assert.deepEqual(tudo, ['2026-12-02', '2026-12-01', '2026-11-30', '2026-11-29', '2026-11-28'])
   const comAlguns = diasParaColetar(agora, ['2026-12-01', '2026-11-30', '2026-11-28'], 2)
   assert.deepEqual(comAlguns, ['2026-12-02', '2026-12-01', '2026-11-29', '2026-11-27'])
-  // Não volta além de 30 dias
+  // Volta o bastante para as 5 janelas de 7 dias da aba Resultados, e não além disso
+  assert.equal(DIAS_PARA_TRAS, 35)
   const gravados = []
-  for (let i = 2; i <= 30; i++) gravados.push(new Date(Date.parse('2026-12-02T00:00:00Z') - i * 86_400_000).toISOString().slice(0, 10))
+  for (let i = 2; i <= DIAS_PARA_TRAS; i++) gravados.push(new Date(Date.parse('2026-12-02T00:00:00Z') - i * 86_400_000).toISOString().slice(0, 10))
   assert.deepEqual(diasParaColetar(agora, gravados, 5), ['2026-12-02', '2026-12-01'])
 })
 
@@ -234,7 +235,7 @@ await caso('duas chamadas ao mesmo tempo: quem perde a reserva não coleta', asy
 
 await caso('dias antigos já gravados não são lidos de novo; hoje e ontem sempre', async () => {
   const antigos = []
-  for (let i = 2; i <= 30; i++) antigos.push(new Date(Date.parse('2026-12-02T00:00:00Z') - i * 86_400_000).toISOString().slice(0, 10))
+  for (let i = 2; i <= DIAS_PARA_TRAS; i++) antigos.push(new Date(Date.parse('2026-12-02T00:00:00Z') - i * 86_400_000).toISOString().slice(0, 10))
   const m = mundo({ diasGravados: ['2026-12-02', '2026-12-01', ...antigos] })
   await coletar(m.deps, 60_000)
   assert.deepEqual(m.chamadas.dias.sort(), ['2026-12-01', '2026-12-02'])

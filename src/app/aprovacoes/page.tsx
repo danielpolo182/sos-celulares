@@ -2,6 +2,7 @@
 // Fila de aprovação de publicações: o que o programa da loja montou aparece aqui para conferir,
 // aprovar (entra no próximo horário da grade), publicar na hora ou descartar.
 import { useCallback, useEffect, useState } from 'react'
+import Resultados from './Resultados'
 
 type Servico = { nome?: string; preco?: number | null }
 type Item = {
@@ -10,13 +11,14 @@ type Item = {
   agendado_para: string | null; publicado_em: string | null; ig_link: string | null; erro: string | null
   atrasado: boolean; video_url: string | null; quadro_url: string | null
 }
-type Aba = 'aprovar' | 'agendados' | 'publicados'
+type Aba = 'aprovar' | 'agendados' | 'publicados' | 'resultados'
 type Acao = 'aprovar' | 'descartar' | 'publicar_agora' | 'cancelar' | 'tentar_de_novo'
 
 const ABAS: { key: Aba; rotulo: string; vazio: string }[] = [
   { key: 'aprovar', rotulo: 'Para aprovar', vazio: 'Nada esperando aprovação. Quando um story for montado na loja, ele aparece aqui.' },
   { key: 'agendados', rotulo: 'Agendados', vazio: 'Nenhuma publicação agendada.' },
   { key: 'publicados', rotulo: 'Publicados', vazio: 'Nada publicado nos últimos 7 dias.' },
+  { key: 'resultados', rotulo: 'Resultados', vazio: '' },   // painel de marketing: desenhado por Resultados.tsx, não é lista da fila
 ]
 const FUSO = 'America/Sao_Paulo'
 const diaDe = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: FUSO }).format(d)
@@ -66,7 +68,10 @@ export default function AprovacoesPage() {
     }
   }, [])
 
-  useEffect(() => { carregar(aba) }, [aba, carregar])
+  useEffect(() => {
+    if (aba === 'resultados') { setItens([]); setMarcados(new Set()); setCarregando(false); return }
+    carregar(aba)
+  }, [aba, carregar])
 
   async function agir(acao: Acao, ids: string[], confirmar?: string) {
     if (!ids.length || ocupado) return
@@ -132,7 +137,7 @@ export default function AprovacoesPage() {
       <nav role="tablist" style={{ display: 'flex', background: '#fff', borderBottom: '1px solid #e2e8f0', position: 'sticky', top: 49, zIndex: 4 }}>
         {ABAS.map(a => (
           <button key={a.key} role="tab" aria-selected={aba === a.key} onClick={() => { setAviso(null); setAba(a.key) }}
-            style={{ flex: 1, padding: '12px 6px', border: 'none', background: 'transparent', fontSize: 14, fontFamily: 'inherit', cursor: 'pointer',
+            style={{ flex: 1, padding: '12px 4px', border: 'none', background: 'transparent', fontSize: 13.5, fontFamily: 'inherit', cursor: 'pointer',
               fontWeight: aba === a.key ? 700 : 500, color: aba === a.key ? '#0f172a' : '#64748b',
               borderBottom: aba === a.key ? '3px solid #fdc900' : '3px solid transparent' }}>
             {a.rotulo}{a.key === 'aprovar' && pendentes > 0 ? ` (${pendentes})` : ''}
@@ -148,8 +153,10 @@ export default function AprovacoesPage() {
           </div>
         )}
 
+        {aba === 'resultados' && <Resultados />}
+
         {carregando && <p style={{ color: '#64748b', fontSize: 14, textAlign: 'center', padding: 24 }}>Carregando…</p>}
-        {!carregando && itens.length === 0 && (
+        {!carregando && aba !== 'resultados' && itens.length === 0 && (
           <p style={{ color: '#64748b', fontSize: 14, textAlign: 'center', padding: '40px 16px' }}>{ABAS.find(a => a.key === aba)!.vazio}</p>
         )}
 
