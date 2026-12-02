@@ -164,12 +164,21 @@ export function linhaDoReels(r: { compartilhamentos: number; salvos: number; cur
 
 type StoryMedido = { poucos: boolean; alcance: number | null; views: number | null; saidas: number; avancou: number; visitas: number; respostas: number }
 
-/** A frase dos números de um story. `alcance` vai em destaque; com menos de 5 espectadores não há número. */
-export function linhaDoStory(s: StoryMedido): { alcance: string | null; resto: string } {
-  if (s.poucos) return { alcance: null, resto: 'Menos de 5 espectadores (o Instagram não informa o número)' }
+/**
+ * A frase dos números de um story: "visto 16 vezes por 12 pessoas · 3 saíram · 12 pularam para o próximo".
+ * `alcance` (pessoas diferentes) vai em destaque entre `antes` e `resto`; com menos de 5 espectadores não há número.
+ * Saídas e pulos são toques, contados sobre o total de exibições.
+ */
+export function linhaDoStory(s: StoryMedido): { antes: string; alcance: string | null; resto: string } {
+  if (s.poucos) return { antes: '', alcance: null, resto: 'Menos de 5 espectadores (o Instagram não informa o número)' }
+  const alcance = s.alcance ?? 0
+  const vistas = s.views ?? 0
+  const pessoas = alcance === 1 ? 'pessoa' : 'pessoas'
   return {
-    alcance: String(s.alcance ?? 0),
-    resto: ` contas · saíram ${s.saidas} de ${s.views ?? 0} · avançaram ${s.avancou}`
+    antes: vistas > 0 ? `visto ${plural(vistas, 'vez', 'vezes')} por ` : '',
+    alcance: String(alcance),
+    resto: ` ${pessoas}${vistas > 0 ? '' : alcance === 1 ? ' viu' : ' viram'}`
+      + ` · ${plural(s.saidas, 'saiu', 'saíram')} · ${plural(s.avancou, 'pulou', 'pularam')} para o próximo`
       + (s.visitas > 0 ? ` · ${plural(s.visitas, 'visita', 'visitas')} ao perfil` : '')
       + (s.respostas > 0 ? ` · ${plural(s.respostas, 'resposta', 'respostas')}` : ''),
   }

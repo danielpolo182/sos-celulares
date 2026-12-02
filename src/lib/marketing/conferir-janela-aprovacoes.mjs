@@ -134,13 +134,25 @@ caso('linha do Reels: o que pesa (compartilhar, salvar) separado do sinal fraco,
 
 caso('linha do story: "<5" nunca vira número; visitas e respostas só quando existem', () => {
   assert.deepEqual(linhaDoStory({ poucos: true, alcance: null, views: null, saidas: 0, avancou: 0, visitas: 0, respostas: 0 }),
-    { alcance: null, resto: 'Menos de 5 espectadores (o Instagram não informa o número)' })
+    { antes: '', alcance: null, resto: 'Menos de 5 espectadores (o Instagram não informa o número)' })
   assert.deepEqual(linhaDoStory({ poucos: false, alcance: 41, views: 52, saidas: 9, avancou: 30, visitas: 0, respostas: 0 }),
-    { alcance: '41', resto: ' contas · saíram 9 de 52 · avançaram 30' })
+    { antes: 'visto 52 vezes por ', alcance: '41', resto: ' pessoas · 9 saíram · 30 pularam para o próximo' })
   assert.deepEqual(linhaDoStory({ poucos: false, alcance: 41, views: 52, saidas: 9, avancou: 30, visitas: 1, respostas: 2 }),
-    { alcance: '41', resto: ' contas · saíram 9 de 52 · avançaram 30 · 1 visita ao perfil · 2 respostas' })
+    { antes: 'visto 52 vezes por ', alcance: '41', resto: ' pessoas · 9 saíram · 30 pularam para o próximo · 1 visita ao perfil · 2 respostas' })
   assert.equal(linhaDoStory({ poucos: false, alcance: 41, views: 52, saidas: 9, avancou: 30, visitas: 3, respostas: 1 }).resto,
-    ' contas · saíram 9 de 52 · avançaram 30 · 3 visitas ao perfil · 1 resposta')
+    ' pessoas · 9 saíram · 30 pularam para o próximo · 3 visitas ao perfil · 1 resposta')
+})
+
+caso('linha do story: singular de cada número e story sem contagem de exibições', () => {
+  assert.deepEqual(linhaDoStory({ poucos: false, alcance: 1, views: 1, saidas: 1, avancou: 1, visitas: 0, respostas: 0 }),
+    { antes: 'visto 1 vez por ', alcance: '1', resto: ' pessoa · 1 saiu · 1 pulou para o próximo' })
+  assert.deepEqual(linhaDoStory({ poucos: false, alcance: 12, views: 16, saidas: 0, avancou: 12, visitas: 0, respostas: 0 }),
+    { antes: 'visto 16 vezes por ', alcance: '12', resto: ' pessoas · 0 saíram · 12 pularam para o próximo' })
+  // Sem o total de exibições, a frase não inventa "visto 0 vezes"
+  assert.deepEqual(linhaDoStory({ poucos: false, alcance: 7, views: null, saidas: 2, avancou: 3, visitas: 0, respostas: 0 }),
+    { antes: '', alcance: '7', resto: ' pessoas viram · 2 saíram · 3 pularam para o próximo' })
+  assert.equal(linhaDoStory({ poucos: false, alcance: 1, views: 0, saidas: 0, avancou: 0, visitas: 0, respostas: 0 }).resto,
+    ' pessoa viu · 0 saíram · 0 pularam para o próximo')
 })
 
 caso('endereço antigo: /dashboard?aprovacoes=1 abre a janela e o pedido sai do endereço', () => {

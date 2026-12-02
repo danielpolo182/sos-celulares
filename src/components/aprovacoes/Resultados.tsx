@@ -209,7 +209,7 @@ function TabelaDeGrupos({ primeira, linhas }: { primeira: string; linhas: (Grupo
           <th style={{ ...cabeca, ...primeiraColuna }}>{primeira}</th>
           <th style={cabeca}>Stories</th>
           <th style={cabeca}>Alcance<br />(mediana)</th>
-          <th style={cabeca}>Saíram</th>
+          <th style={cabeca}>Saídas<br />(das exibições)</th>
           <th style={cabeca}>Visitas</th>
         </tr>
       </thead>
@@ -327,7 +327,7 @@ export default function Resultados() {
       <div className="octa-aprov-pares">
         <Cartao>
           <h3 style={titulo}>Stories por horário</h3>
-          <p style={legendaTxt}>Dos últimos 60 dias medidos. “Saíram” soma quem fechou os stories ou pulou para o próximo perfil; “Visitas” são as visitas ao perfil.</p>
+          <p style={legendaTxt}>Dos últimos 60 dias medidos. “Saídas” são as vezes em que alguém fechou os stories ou deslizou para outra conta, sobre o total de exibições; “Visitas” são as visitas ao perfil.</p>
           <div style={{ display: 'flex', alignItems: 'flex-start', gap: 7, marginTop: 10, padding: '7px 10px', borderRadius: 8, fontSize: 12.5, fontWeight: 500, lineHeight: 1.4,
             background: '#fffbeb', border: '1px solid #fde68a', color: '#92400e' }}>
             <i className="ti ti-info-circle" style={{ fontSize: 15, marginTop: 1, flexShrink: 0 }} aria-hidden="true" />
@@ -403,7 +403,7 @@ export default function Resultados() {
                 <div style={{ fontSize: 12.5, color: TINTA3 }}>{s.servico ? `${s.servico} · ` : ''}{quando(s.publicadoEm)}</div>
               </div>
               <div style={{ fontSize: 13, color: TINTA2, ...numeros }}>
-                {linha.alcance !== null && <strong style={{ color: TINTA }}>{linha.alcance}</strong>}{linha.resto}
+                {linha.antes}{linha.alcance !== null && <strong style={{ color: TINTA }}>{linha.alcance}</strong>}{linha.resto}
               </div>
             </div>
           )
