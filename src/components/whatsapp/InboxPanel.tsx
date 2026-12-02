@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useCallback, useId } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { agentePausado, pausaEhManual } from '@/lib/whatsapp/botRegras'
 import { caminhoDoContato, linkDoAplicativo, type ContatoDaOS, type RespostaDoContato } from '@/lib/whatsapp/contatoDaOs'
+import { FILTROS_DA_CAIXA, noFiltro, rotuloDoFiltro, textoDeListaVazia, type FiltroDaCaixa } from '@/lib/whatsapp/caixa'
 
 type Conversa = {
   id: string
@@ -136,7 +137,7 @@ export default function InboxPanel({ ativo = true, contato = null, titulo = fals
   const [mensagens, setMensagens] = useState<Mensagem[]>([])
   const [texto, setTexto] = useState('')
   const [enviando, setEnviando] = useState(false)
-  const [filtro, setFiltro] = useState<'todas' | 'humano' | 'bot'>('todas')
+  const [filtro, setFiltro] = useState<FiltroDaCaixa>('todas')
   const [toast, setToast] = useState<string | null>(null)
   const [erroEnvio, setErroEnvio] = useState<string | null>(null)
   const [alterandoAgente, setAlterandoAgente] = useState(false)
@@ -369,10 +370,7 @@ export default function InboxPanel({ ativo = true, contato = null, titulo = fals
     await carregarConversas()
   }
 
-  const conversasFiltradas = conversas.filter(c => {
-    if (filtro === 'todas') return c.status !== 'resolvida'
-    return c.status === filtro
-  })
+  const conversasFiltradas = conversas.filter(c => noFiltro(c.status, filtro))
 
   return (
     <div style={{ display: 'flex', flex: 1, minHeight: 0, height: '100%', overflow: 'hidden', fontFamily: "'DM Sans', -apple-system, sans-serif", background: '#0f172a' }}>
@@ -393,8 +391,8 @@ export default function InboxPanel({ ativo = true, contato = null, titulo = fals
               Inbox WhatsApp
             </h2>
           )}
-          <div style={{ display: 'flex', gap: 6 }}>
-            {(['todas', 'humano', 'bot'] as const).map(f => (
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {FILTROS_DA_CAIXA.map(f => (
               <button
                 key={f}
                 onClick={() => setFiltro(f)}
@@ -405,7 +403,7 @@ export default function InboxPanel({ ativo = true, contato = null, titulo = fals
                   fontWeight: filtro === f ? 600 : 400,
                 }}
               >
-                {f.charAt(0).toUpperCase() + f.slice(1)}
+                {rotuloDoFiltro(f)}
               </button>
             ))}
           </div>
@@ -414,7 +412,7 @@ export default function InboxPanel({ ativo = true, contato = null, titulo = fals
         <div style={{ flex: 1, overflowY: 'auto' }}>
           {conversasFiltradas.length === 0 && (
             <div style={{ padding: 24, textAlign: 'center', color: '#475569', fontSize: 13 }}>
-              Nenhuma conversa
+              {textoDeListaVazia(filtro)}
             </div>
           )}
           {conversasFiltradas.map(c => (
