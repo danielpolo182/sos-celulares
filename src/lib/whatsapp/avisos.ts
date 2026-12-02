@@ -13,6 +13,10 @@ export type ConfigAvisos = Record<AvisoOS, boolean> & {
   lembrete_dias: number[]
   /** Dias depois de a OS ficar pronta em que sai o último aviso. */
   ultimo_aviso_dias: number
+  /** Story da bancada na fila de aprovação = aparelho pronto: marca a OS como pronta e avisa o cliente (avisoDoStory.ts). */
+  story_pronta: boolean
+  /** Quando esse aviso foi ligado. Stories criados antes disso não avisam ninguém. */
+  story_pronta_desde: string | null
 }
 
 export const AVISOS_PADRAO: ConfigAvisos = {
@@ -23,6 +27,8 @@ export const AVISOS_PADRAO: ConfigAvisos = {
   entregue: false,
   lembrete_dias: [7, 30],
   ultimo_aviso_dias: 90,
+  story_pronta: false,
+  story_pronta_desde: null,
 }
 
 /** Lê o JSON do banco tolerando campos ausentes ou inválidos. */
@@ -40,6 +46,8 @@ export function lerConfigAvisos(bruto: unknown): ConfigAvisos {
     entregue: b.entregue === true,
     lembrete_dias: dias,
     ultimo_aviso_dias: Number.isInteger(ultimo) && ultimo > 0 ? ultimo : AVISOS_PADRAO.ultimo_aviso_dias,
+    story_pronta: b.story_pronta === true,
+    story_pronta_desde: typeof b.story_pronta_desde === 'string' && !Number.isNaN(Date.parse(b.story_pronta_desde)) ? b.story_pronta_desde : null,
   }
 }
 

@@ -1,6 +1,7 @@
 // src/app/api/marketing/fila/relogio/route.ts
-// Relógio da fila de aprovação: publica no Instagram o que foi aprovado e já está na hora
-// e, uma vez por hora, guarda as métricas do Instagram (metricas.ts).
+// Relógio da fila de aprovação: publica no Instagram o que foi aprovado e já está na hora,
+// uma vez por hora guarda as métricas do Instagram (metricas.ts) e, quando a loja liga esse aviso,
+// marca como pronta e avisa pelo WhatsApp a OS cujo story entrou na fila (avisoDoStory.ts).
 // Chamado a cada 5 minutos pelo pg_cron do Supabase, sem sessão; exige o FILA_RELOGIO_SECRET (ou o CRON_SECRET).
 // Chamar à toa não faz nada, e duas chamadas ao mesmo tempo não publicam em dobro (ver publicar.ts).
 import { NextRequest, NextResponse } from 'next/server'
@@ -9,6 +10,8 @@ import { tocarRelogio } from '@/lib/marketing/publicar'
 import { depsReais } from '@/lib/marketing/publicar-deps'
 import { coletar } from '@/lib/marketing/metricas'
 import { depsDeMetricas } from '@/lib/marketing/metricas-deps'
+import { avisarStoriesProntos } from '@/lib/whatsapp/avisoDoStory'
+import { depsDoAvisoDoStory } from '@/lib/whatsapp/avisoDoStoryDeps'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -29,18 +32,25 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  // Sem token não toca em nenhum item: eles continuam aprovados e saem quando o token for cadastrado
-  const token = process.env.INSTAGRAM_TOKEN
-  if (!token) return NextResponse.json({ ok: false, erro: 'INSTAGRAM_TOKEN não configurado' })
-
   const inicio = Date.now()
   const supabase = clienteDeServico()
+  // Aviso de pronta pelo story: não depende do Instagram e corre junto com a publicação (poucos envios por toque).
+  // Erro aqui fica no log e não muda a resposta do relógio.
+  const avisos = avisarStoriesProntos(depsDoAvisoDoStory(supabase), new Date())
+    .then((r) => { if (r.avisados || r.semEnvio) console.log('[fila] avisos de pronta', JSON.stringify(r)); return r })
+    .catch((e) => { console.error('[fila] avisos de pronta falharam:', e instanceof Error ? e.message : e); return null })
+
+  // Sem token não toca em nenhum item: eles continuam aprovados e saem quando o token for cadastrado
+  const token = process.env.INSTAGRAM_TOKEN
+  if (!token) { await avisos; return NextResponse.json({ ok: false, erro: 'INSTAGRAM_TOKEN não configurado' }) }
+
   let resumo: Awaited<ReturnType<typeof tocarRelogio>>
   try {
     resumo = await tocarRelogio(depsReais(supabase, token), TEMPO_MAXIMO_MS)
     console.log('[fila] relógio', JSON.stringify(resumo))
   } catch (e) {
     console.error('[fila] relógio falhou:', e instanceof Error ? e.message : e)
+    await avisos
     return NextResponse.json({ ok: false, erro: 'Não consegui consultar a fila.' }, { status: 500 })
   }
 
@@ -55,5 +65,6 @@ export async function GET(request: NextRequest) {
       console.error('[fila] métricas falharam:', e instanceof Error ? e.message : e)
     }
   }
-  return NextResponse.json({ ok: true, ...resumo, ...(metricas?.lojas ? { metricas } : {}) })
+  const avisosDePronta = await avisos
+  return NextResponse.json({ ok: true, ...resumo, ...(metricas?.lojas ? { metricas } : {}), ...(avisosDePronta?.avisados || avisosDePronta?.semEnvio ? { avisosDePronta } : {}) })
 }

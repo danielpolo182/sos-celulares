@@ -175,9 +175,10 @@ export async function enviarAvisoOS(
   try {
     await supabase.from('wa_logs').insert({
       filial_id: os.filial_id,
+      os_id: os.id,
       tipo: 'notificacao_status',
       telefone: destino,
-      mensagem: erro ? `${modelo}: ${erro}`.slice(0, 500) : modelo,
+      mensagem: (erro ? `OS ${os.numero} · ${modelo}: ${erro}` : `OS ${os.numero} · ${modelo}`).slice(0, 500),
       status: erro ? 'erro' : 'enviado',
     })
     if (!erro) await registrarNaConversa(supabase, os.filial_id, destino, cliente?.nome ?? null, textoDoAviso(aviso, dados), waMessageId)

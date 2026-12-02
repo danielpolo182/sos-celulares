@@ -1767,6 +1767,27 @@ export default function ConfiguracoesPage() {
                   </div>
                 )
               })}
+              {/* Aviso de pronta disparado pelo story da bancada (avisoDoStory.ts): usa o mesmo modelo de "Pronto para retirada" */}
+              <div style={{ background: '#f8fafc', borderRadius: 8, padding: '10px 12px', marginBottom: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+                  <div>
+                    <div style={{ fontSize: 13, fontWeight: 600, color: '#0f172a' }}>Pronto para retirada pelo story</div>
+                    <div style={{ fontSize: 11, color: '#64748b' }}>Quando o story da OS entra na fila de Aprovações · modelo <code>{MODELOS_AVISO.pronta.modelo}</code></div>
+                  </div>
+                  <div
+                    role="switch"
+                    aria-checked={!!waAvisos?.story_pronta}
+                    aria-label="Aviso: pronto para retirada pelo story"
+                    onClick={() => setWaAvisos(c => c ? { ...c, story_pronta: !c.story_pronta, story_pronta_desde: c.story_pronta ? null : new Date().toISOString() } : c)}
+                    style={{ flexShrink: 0, width: 40, height: 22, borderRadius: 11, cursor: waAvisos ? 'pointer' : 'not-allowed', opacity: waAvisos ? 1 : 0.5, background: waAvisos?.story_pronta ? '#2563eb' : '#cbd5e1', position: 'relative', transition: 'background 0.2s' }}
+                  >
+                    <div style={{ position: 'absolute', top: 3, width: 16, height: 16, borderRadius: '50%', background: '#fff', transition: 'left 0.2s', left: waAvisos?.story_pronta ? 21 : 3 }} />
+                  </div>
+                </div>
+                <div style={{ marginTop: 8, fontSize: 12, color: '#334155', lineHeight: 1.5 }}>
+                  Em até 5 minutos depois de o story ser montado, a OS passa para “Pronta” e o cliente recebe o aviso de retirada. Vale só para stories montados depois de ligar, para OS em andamento abertas há menos de 60 dias, e sai entre 8h e 20h. Cada OS é avisada uma única vez: refazer ou republicar o story não avisa de novo. Só funciona na loja com a fila de Aprovações ligada.
+                </div>
+              </div>
               <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 8 }}>Lembretes e último aviso são verificados uma vez por dia, pela manhã, e valem para as OS que ficarem prontas a partir de agora.</div>
             </div>
 
