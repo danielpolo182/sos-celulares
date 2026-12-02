@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useCallback, useId } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { agentePausado, pausaEhManual } from '@/lib/whatsapp/botRegras'
+import { caminhoDoContato, linkDoAplicativo, type ContatoDaOS, type RespostaDoContato } from '@/lib/whatsapp/contatoDaOs'
 
 type Conversa = {
   id: string
@@ -109,16 +110,24 @@ function formatDate(iso: string) {
   return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })
 }
 
+/** Cliente que ainda não tem conversa no sistema: a tela mostra uma conversa vazia com este prefixo no id. */
+const SEM_CONVERSA = 'nova:'
+
+/** Contato aberto pelo botão de WhatsApp de uma OS: o que pode sair para o cliente e por onde. */
+type ContatoAberto = { pedido: ContatoDaOS; conversaId: string; janelaAberta: boolean; aviso: RespostaDoContato['aviso'] }
+
 type Props = {
   /** false enquanto o painel está escondido (modal fechado): não carrega nem escuta o tempo real */
   ativo?: boolean
+  /** Pedido vindo do botão de WhatsApp de uma OS: abre a conversa do cliente com o texto do status */
+  contato?: ContatoDaOS | null
   /** Mostra o título "Inbox WhatsApp" acima dos filtros (a página usa; o modal tem cabeçalho próprio) */
   titulo?: boolean
   larguraLista?: number
 }
 
 /** Caixa de entrada do WhatsApp: lista de conversas + chat. Usada pela página /whatsapp e pelo modal. */
-export default function InboxPanel({ ativo = true, titulo = false, larguraLista = 320 }: Props) {
+export default function InboxPanel({ ativo = true, contato = null, titulo = false, larguraLista = 320 }: Props) {
   const supabase = createClient()
   // Página e modal podem estar montados juntos; cada instância precisa de canais próprios
   const instancia = useId()
@@ -131,9 +140,16 @@ export default function InboxPanel({ ativo = true, titulo = false, larguraLista 
   const [toast, setToast] = useState<string | null>(null)
   const [erroEnvio, setErroEnvio] = useState<string | null>(null)
   const [alterandoAgente, setAlterandoAgente] = useState(false)
+  // Conversa aberta pelo botão da OS: pode não estar entre as 50 da lista, ou nem existir ainda
+  const [avulsa, setAvulsa] = useState<Conversa | null>(null)
+  const [contatoDaOS, setContatoDaOS] = useState<ContatoAberto | null>(null)
+  const [erroContato, setErroContato] = useState<{ texto: string; pedido: ContatoDaOS } | null>(null)
+  const [enviandoAviso, setEnviandoAviso] = useState(false)
   const bottomRef = useRef<HTMLDivElement>(null)
 
-  const conversaAtual = conversas.find(c => c.id === selecionada) ?? null
+  const conversaAtual = conversas.find(c => c.id === selecionada) ?? (avulsa?.id === selecionada ? avulsa : null)
+  const contatoAtual = contatoDaOS && contatoDaOS.conversaId === selecionada ? contatoDaOS : null
+  const caminho = contatoAtual ? caminhoDoContato({ janelaAberta: contatoAtual.janelaAberta, temModelo: !!contatoAtual.aviso }) : null
 
   const carregarConversas = useCallback(async () => {
     const res = await fetch('/api/whatsapp/conversas')
@@ -173,8 +189,45 @@ export default function InboxPanel({ ativo = true, titulo = false, larguraLista 
     if (ativo) carregarConversas()
   }, [ativo, carregarConversas])
 
+  const abrirContato = useCallback(async (pedido: ContatoDaOS): Promise<string | null> => {
+    setErroContato(null)
+    const res = await fetch('/api/whatsapp/os-contato', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ osId: pedido.osId, status: pedido.status }),
+    }).catch(() => null)
+    if (!res?.ok) {
+      const erro = res ? await res.json().catch(() => null) as { error?: string } | null : null
+      setSelecionada(null)
+      setErroContato({ texto: erro?.error ?? 'Não consegui abrir a conversa deste cliente.', pedido })
+      return null
+    }
+    const r = await res.json() as RespostaDoContato
+    const conversa: Conversa = {
+      ...(r.conversa ?? {
+        id: SEM_CONVERSA + r.cliente.telefone, telefone: r.cliente.telefone, nome_contato: r.cliente.nome,
+        status: 'resolvida' as const, atualizado_em: new Date().toISOString(),
+      }),
+      ultima_mensagem: '', ultima_direcao: 'saida',
+    }
+    setAvulsa(conversa)
+    setSelecionada(conversa.id)
+    setErroEnvio(null)
+    setContatoDaOS({ pedido, conversaId: conversa.id, janelaAberta: r.janelaAberta, aviso: r.aviso })
+    // Dentro das 24 horas o texto do status vai pronto para conferir, editar e enviar
+    setTexto(r.janelaAberta ? pedido.mensagem : '')
+    return conversa.id
+  }, [])
+
+  useEffect(() => {
+    if (ativo && contato) abrirContato(contato)
+    // Janela fechada: o erro de um pedido antigo não reaparece quando ela for aberta pelo menu
+    if (!contato) setErroContato(null)
+  }, [ativo, contato, abrirContato])
+
   useEffect(() => {
     if (!ativo || !selecionada) return
+    if (selecionada.startsWith(SEM_CONVERSA)) { setMensagens([]); return }
     carregarMensagens(selecionada)
 
     const channel = supabase
@@ -183,6 +236,8 @@ export default function InboxPanel({ ativo = true, titulo = false, larguraLista 
         const nova = payload.new as Mensagem
         setMensagens(prev => prev.some(m => m.id === nova.id) ? prev : [...prev, nova])
         if (nova.tipo && nova.tipo !== 'texto' && !nova.media_path) buscarMidia(nova.id)
+        // O cliente escreveu: a janela de 24 horas abriu e o texto livre volta a passar
+        if (nova.direcao === 'entrada') setContatoDaOS(c => c && c.conversaId === selecionada ? { ...c, janelaAberta: true } : c)
       })
       // O caminho do arquivo e o estado de entrega chegam em UPDATEs posteriores
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'wa_mensagens', filter: `conversa_id=eq.${selecionada}` }, payload => {
@@ -265,10 +320,43 @@ export default function InboxPanel({ ativo = true, titulo = false, larguraLista 
     }
     setErroEnvio(null)
     setTexto('')
+    setContatoDaOS(null)
     await carregarConversas()
     // A Meta avisa a entrega (ou a falha) segundos depois; recarrega para mostrar o estado
     const conversa = selecionada
     setTimeout(() => carregarMensagens(conversa), 5000)
+  }
+
+  /** Envia o modelo aprovado do status da OS (o único jeito de falar com quem não escreveu nas últimas 24 h). */
+  async function enviarAviso() {
+    if (!contatoAtual || enviandoAviso) return
+    const { pedido } = contatoAtual
+    setEnviandoAviso(true)
+    const res = await fetch('/api/whatsapp/os-contato', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ osId: pedido.osId, status: pedido.status, enviar: true }),
+    }).catch(() => null)
+    if (!res?.ok) {
+      const erro = res ? await res.json().catch(() => null) as { error?: string } | null : null
+      setErroEnvio(erro?.error ?? 'Não foi possível enviar o aviso.')
+      setEnviandoAviso(false)
+      return
+    }
+    setToast('Aviso enviado ao cliente')
+    setTimeout(() => setToast(null), 4000)
+    // A conversa pode ter nascido com este envio: abre de novo para pegar a verdadeira e a data do aviso
+    const id = await abrirContato(pedido)
+    if (id && !id.startsWith(SEM_CONVERSA)) await carregarMensagens(id)
+    await carregarConversas()
+    setEnviandoAviso(false)
+  }
+
+  /** Troca de conversa pela lista. O texto de status preparado para um cliente não acompanha para outro. */
+  function selecionar(id: string) {
+    if (contatoDaOS && contatoDaOS.conversaId !== id) { setContatoDaOS(null); setTexto('') }
+    setSelecionada(id)
+    setErroEnvio(null)
   }
 
   async function resolver() {
@@ -332,7 +420,7 @@ export default function InboxPanel({ ativo = true, titulo = false, larguraLista 
           {conversasFiltradas.map(c => (
             <div
               key={c.id}
-              onClick={() => { setSelecionada(c.id); setErroEnvio(null) }}
+              onClick={() => selecionar(c.id)}
               style={{
                 padding: '12px 14px', borderBottom: '1px solid rgba(255,255,255,0.05)',
                 cursor: 'pointer',
@@ -386,10 +474,22 @@ export default function InboxPanel({ ativo = true, titulo = false, larguraLista 
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', background: '#0f172a', overflow: 'hidden' }}>
         {!selecionada ? (
           <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#475569', fontSize: 14 }}>
-            <div style={{ textAlign: 'center' }}>
-              <i className="ti ti-brand-whatsapp" style={{ fontSize: 48, display: 'block', marginBottom: 12, opacity: 0.3 }} />
-              Selecione uma conversa
-            </div>
+            {erroContato ? (
+              <div style={{ textAlign: 'center', maxWidth: 360, padding: 20, color: '#cbd5e1', fontSize: 13, lineHeight: 1.5 }}>
+                <div style={{ marginBottom: 14 }}>{erroContato.texto}</div>
+                <a
+                  href={linkDoAplicativo(erroContato.pedido.telefone, erroContato.pedido.mensagem)} target="_blank" rel="noopener noreferrer"
+                  style={{ display: 'inline-block', padding: '9px 16px', borderRadius: 10, background: '#16a34a', color: '#fff', fontWeight: 600, textDecoration: 'none' }}
+                >
+                  Abrir no aplicativo
+                </a>
+              </div>
+            ) : (
+              <div style={{ textAlign: 'center' }}>
+                <i className="ti ti-brand-whatsapp" style={{ fontSize: 48, display: 'block', marginBottom: 12, opacity: 0.3 }} />
+                Selecione uma conversa
+              </div>
+            )}
           </div>
         ) : (
           <>
@@ -441,6 +541,9 @@ export default function InboxPanel({ ativo = true, titulo = false, larguraLista 
 
             {/* Mensagens */}
             <div style={{ flex: 1, overflowY: 'auto', padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {mensagens.length === 0 && selecionada.startsWith(SEM_CONVERSA) && (
+                <div style={{ margin: 'auto', color: '#64748b', fontSize: 13, textAlign: 'center' }}>Ainda não há conversa com este cliente no sistema.</div>
+              )}
               {mensagens.map(m => (
                 <div
                   key={m.id}
@@ -479,23 +582,63 @@ export default function InboxPanel({ ativo = true, titulo = false, larguraLista 
               </div>
             )}
 
-            {/* Campo de resposta */}
-            {conversaAtual?.status !== 'resolvida' && (
-              <div style={{ padding: '12px 16px', borderTop: '1px solid rgba(255,255,255,0.08)', display: 'flex', gap: 8, background: '#1e293b', flexShrink: 0 }}>
-                <input
+            {/* Fora das 24 horas: só passa modelo aprovado, ou o aplicativo do celular */}
+            {contatoAtual && caminho !== 'texto' && (
+              <div style={{ padding: '12px 16px', borderTop: '1px solid rgba(255,255,255,0.08)', background: '#1e293b', color: '#cbd5e1', fontSize: 12.5, lineHeight: 1.5, flexShrink: 0 }}>
+                <div>
+                  O cliente não escreveu para a loja nas últimas 24 horas. Fora desse prazo o WhatsApp só entrega mensagem aprovada
+                  {contatoAtual.aviso ? ', com texto fixo:' : ', e este status não tem uma.'}
+                </div>
+                {contatoAtual.aviso && (
+                  <div style={{ margin: '8px 0', padding: '8px 12px', borderRadius: 10, background: '#0f172a', border: '1px solid rgba(255,255,255,0.1)', color: '#f1f5f9', fontSize: 13, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                    {contatoAtual.aviso.texto}
+                  </div>
+                )}
+                {contatoAtual.aviso?.enviadoEm && (
+                  <div style={{ color: '#fcd34d', marginBottom: 8 }}>
+                    Este aviso já foi enviado em {new Date(contatoAtual.aviso.enviadoEm).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}.
+                  </div>
+                )}
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: contatoAtual.aviso ? 0 : 10 }}>
+                  {contatoAtual.aviso && (
+                    <button
+                      onClick={enviarAviso}
+                      disabled={enviandoAviso}
+                      style={{ padding: '9px 16px', borderRadius: 10, border: 'none', background: enviandoAviso ? '#334155' : '#2563eb', color: '#fff', fontSize: 13, fontWeight: 600, cursor: enviandoAviso ? 'wait' : 'pointer' }}
+                    >
+                      {enviandoAviso ? 'Enviando…' : contatoAtual.aviso.enviadoEm ? 'Enviar de novo' : 'Enviar este aviso'}
+                    </button>
+                  )}
+                  <a
+                    href={linkDoAplicativo(contatoAtual.pedido.telefone, contatoAtual.pedido.mensagem)} target="_blank" rel="noopener noreferrer"
+                    style={{ padding: '9px 16px', borderRadius: 10, border: '1px solid rgba(110,231,183,0.4)', background: 'rgba(16,185,129,0.12)', color: '#6ee7b7', fontSize: 13, fontWeight: 600, textDecoration: 'none' }}
+                  >
+                    Abrir no aplicativo
+                  </a>
+                </div>
+              </div>
+            )}
+
+            {/* Campo de resposta. O texto de status da OS tem várias linhas: Enter envia, Shift+Enter quebra a linha */}
+            {(contatoAtual ? caminho === 'texto' : conversaAtual?.status !== 'resolvida') && (
+              <div style={{ padding: '12px 16px', borderTop: '1px solid rgba(255,255,255,0.08)', display: 'flex', gap: 8, alignItems: 'flex-end', background: '#1e293b', flexShrink: 0 }}>
+                <textarea
                   value={texto}
                   onChange={e => setTexto(e.target.value)}
                   onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); enviar() } }}
                   placeholder="Digite uma mensagem..."
+                  aria-label="Mensagem"
+                  rows={Math.min(8, Math.max(1, texto.split('\n').length))}
                   style={{
-                    flex: 1, padding: '9px 14px', borderRadius: 10,
+                    flex: 1, padding: '9px 14px', borderRadius: 10, resize: 'none',
                     background: '#0f172a', border: '1px solid rgba(255,255,255,0.1)',
-                    color: '#f1f5f9', fontSize: 13, outline: 'none',
+                    color: '#f1f5f9', fontSize: 13, lineHeight: 1.4, outline: 'none', fontFamily: 'inherit',
                   }}
                 />
                 <button
                   onClick={enviar}
                   disabled={enviando || !texto.trim()}
+                  aria-label="Enviar mensagem"
                   style={{
                     padding: '9px 16px', borderRadius: 10, border: 'none',
                     background: enviando || !texto.trim() ? '#1e293b' : '#2563eb',

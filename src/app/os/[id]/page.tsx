@@ -6,6 +6,7 @@ import { createClient } from '@/lib/supabase/client'
 import { useRouter, useSearchParams } from 'next/navigation'
 import ModalPixRemoto from '@/components/pix/ModalPixRemoto'
 import CamposPersonalizadosForm from '@/components/CamposPersonalizadosForm'
+import { contatarPeloWhatsApp } from '@/lib/whatsapp/contatoDaOs'
 
 type OS = {
   id: string; numero: number; status: string; marca: string | null; modelo: string | null
@@ -87,10 +88,6 @@ function parseSenha(raw: string | null) { if (!raw) return null; try { return JS
 function gerarMensagemWA(template: string, os: OS, valor: string) {
   const nome = os.clientes?.nome?.split(' ')[0] ?? 'cliente'
   return template.replace('{nome}', nome).replace(/{numero}/g, String(os.numero)).replace(/{modelo}/g, os.modelo ?? 'aparelho').replace('{defeito}', os.defeito_relatado).replace('{valor}', valor || (os.valor_orcamento ? os.valor_orcamento.toFixed(2).replace('.', ',') : 'a combinar'))
-}
-function abrirWhatsApp(telefone: string | null, mensagem: string) {
-  const num = telefone?.replace(/\D/g, '') ?? ''
-  window.open(`https://wa.me/55${num}?text=${encodeURIComponent(mensagem)}`, '_blank')
 }
 
 function PatternDisplay({ sequencia }: { sequencia: number[] }) {
@@ -1340,7 +1337,7 @@ ${itensOrc.length > 0 ? `<table><thead><tr><th>Item</th><th>Qtd</th><th>Unit.</t
                       <div style={{ fontSize: 16 }}>{cfg.icon}</div><div style={{ marginTop: 2 }}>{cfg.label}</div>
                     </button>
                     {os.clientes?.telefone && (
-                      <button onClick={() => abrirWhatsApp(os.clientes!.telefone, mensagem)} style={{ width: '100%', padding: '6px 8px', borderRadius: 7, border: '1px solid #86efac', background: '#f0fdf4', color: '#065f46', cursor: 'pointer', fontSize: 11, fontWeight: 500, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
+                      <button onClick={() => contatarPeloWhatsApp({ osId: os.id, status: s, telefone: os.clientes!.telefone, mensagem })} style={{ width: '100%', padding: '6px 8px', borderRadius: 7, border: '1px solid #86efac', background: '#f0fdf4', color: '#065f46', cursor: 'pointer', fontSize: 11, fontWeight: 500, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
                         <span style={{ fontSize: 13 }}>💬</span> WhatsApp
                       </button>
                     )}

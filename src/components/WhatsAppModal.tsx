@@ -2,8 +2,14 @@
 
 import { useEffect } from 'react'
 import InboxPanel from '@/components/whatsapp/InboxPanel'
+import type { ContatoDaOS } from '@/lib/whatsapp/contatoDaOs'
 
-export default function WhatsAppModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+export default function WhatsAppModal({ open, onClose, contato = null }: {
+  open: boolean
+  onClose: () => void
+  /** Pedido do botão de WhatsApp de uma OS: a caixa abre na conversa daquele cliente */
+  contato?: ContatoDaOS | null
+}) {
   // Fechar com Escape
   useEffect(() => {
     if (!open) return
@@ -48,7 +54,7 @@ export default function WhatsAppModal({ open, onClose }: { open: boolean; onClos
           </button>
         </div>
 
-        <InboxPanel ativo={open} larguraLista={280} />
+        <InboxPanel ativo={open} contato={contato} larguraLista={280} />
       </div>
     </div>
   )

@@ -235,6 +235,45 @@ export async function notificarEventoOS(
   return resultado === 'falhou' ? { resultado, erro: ctx.erro ?? 'envio recusado' } : { resultado }
 }
 
+// ── Aviso pedido pelo botão de WhatsApp da OS ─────────────────────────────
+type EventoDeOS = 'entrada' | 'pronta' | 'entregue'
+
+async function osParaAviso(supabase: SupabaseClient, osId: string): Promise<OsParaAviso | null> {
+  const { data, error } = await supabase.from('ordens_servico').select(COLUNAS_OS_AVISO).eq('id', osId).maybeSingle()
+  return error || !data ? null : data as unknown as OsParaAviso
+}
+
+/** O aviso como o cliente vai receber e, se já saiu antes, quando. null se a OS não foi encontrada. */
+export async function previaDoAviso(
+  supabase: SupabaseClient, osId: string, evento: EventoDeOS
+): Promise<{ texto: string; enviadoEm: string | null } | null> {
+  const os = await osParaAviso(supabase, osId)
+  if (!os) return null
+  const cliente = Array.isArray(os.clientes) ? os.clientes[0] : os.clientes
+  const loja = await carregarInfoLoja(supabase, os.filial_id)
+  const anterior = os.wa_avisos?.[evento]
+  return {
+    texto: textoDoAviso(evento, dadosDoAviso(os, cliente?.nome ?? null, loja, new Date())),
+    enviadoEm: anterior && !Number.isNaN(Date.parse(anterior)) ? anterior : null,
+  }
+}
+
+/**
+ * Envio pedido de propósito na tela, pelo botão de WhatsApp da OS: sai mesmo com o aviso automático
+ * desligado e mesmo que já tenha saído antes (a tela mostra quando, e quem atende decide repetir).
+ * Não mexe em pronta_em nem na contagem dos lembretes: a OS não mudou de status.
+ */
+export async function enviarAvisoManual(osId: string, evento: EventoDeOS): Promise<ResultadoDoAviso> {
+  const supabase = clienteDeServico()
+  const os = await osParaAviso(supabase, osId)
+  if (!os) return { resultado: 'os_nao_encontrada' }
+  const envio = await buscarConfigEnvio(supabase, os.filial_id)
+  if (!envio) return { resultado: 'sem_whatsapp' }
+  const ctx: ContextoAviso = { supabase, envio, loja: await carregarInfoLoja(supabase, os.filial_id) }
+  const resultado = await enviarAvisoOS(ctx, os, evento, evento)
+  return resultado === 'falhou' ? { resultado, erro: ctx.erro ?? 'envio recusado' } : { resultado }
+}
+
 export async function notifyStatusChange(osId: string, newStatus: string): Promise<void> {
   if (newStatus === 'pronta' || newStatus === 'entregue') await notificarEventoOS(osId, newStatus)
 }

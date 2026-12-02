@@ -5,6 +5,7 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
+import { contatarPeloWhatsApp } from '@/lib/whatsapp/contatoDaOs'
 
 type OS = {
   id: string
@@ -79,10 +80,6 @@ function gerarMensagem(status: string, os: Pendencia) {
     .replace('{valor}', os.valor_orcamento ? os.valor_orcamento.toFixed(2).replace('.', ',') : 'a combinar')
 }
 
-function abrirWA(telefone: string | null, msg: string) {
-  const num = telefone?.replace(/\D/g, '') ?? ''
-  window.open(`https://wa.me/55${num}?text=${encodeURIComponent(msg)}`, '_blank')
-}
 
 function diasAberto(created_at: string) {
   return Math.floor((Date.now() - new Date(created_at).getTime()) / 86400000)
@@ -843,7 +840,7 @@ export default function OSPage() {
             <div style={{ display: 'flex', gap: 8 }}>
               <button onClick={() => setWaModal(null)} style={{ flex: 1, padding: '9px', border: '1px solid #e2e8f0', borderRadius: 8, fontSize: 13, background: '#fff', cursor: 'pointer', color: '#475569' }}>Cancelar</button>
               <button
-                onClick={() => { abrirWA(waModal.os.clientes?.telefone ?? null, gerarMensagem(waModal.status, waModal.os)); marcarWAEnviado(waModal.os, waModal.status) }}
+                onClick={() => { contatarPeloWhatsApp({ osId: waModal.os.id, status: waModal.status, telefone: waModal.os.clientes?.telefone ?? null, mensagem: gerarMensagem(waModal.status, waModal.os) }); marcarWAEnviado(waModal.os, waModal.status) }}
                 style={{ flex: 2, padding: '9px', background: '#16a34a', color: '#fff', border: 'none', borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
               >
                 💬 Abrir WhatsApp e marcar como enviado ✓

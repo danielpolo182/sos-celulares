@@ -6,6 +6,7 @@ import { useState, useEffect } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { useRouter } from 'next/navigation'
 import WhatsAppModal from '@/components/WhatsAppModal'
+import { EVENTO_CONTATO_DA_OS, LARGURA_MINIMA_DA_CAIXA, type ContatoDaOS } from '@/lib/whatsapp/contatoDaOs'
 
 type NavItem = {
   href: string
@@ -175,6 +176,29 @@ export default function Sidebar() {
   const [waModalAberto, setWaModalAberto] = useState(false)
   const [modulosPermitidos, setModulosPermitidos] = useState<Set<string> | null>(null)
 
+  // Botão de WhatsApp das ordens de serviço: com o envio configurado na loja, abre a caixa de entrada
+  // na conversa do cliente. Sem isso (ou em tela pequena, ou sem acesso ao módulo) o pedido não é
+  // assumido aqui e o botão abre o aplicativo, como sempre foi.
+  const [waDisponivel, setWaDisponivel] = useState(false)
+  const [contatoWA, setContatoWA] = useState<ContatoDaOS | null>(null)
+  useEffect(() => {
+    fetch('/api/whatsapp/os-contato')
+      .then(r => (r.ok ? r.json() : null))
+      .then(j => setWaDisponivel(j?.disponivel === true))
+      .catch(() => {})
+  }, [])
+  useEffect(() => {
+    const ouvir = (e: Event) => {
+      if (!waDisponivel || modulosPermitidos?.has('whatsapp') || window.innerWidth < LARGURA_MINIMA_DA_CAIXA) return
+      e.preventDefault()
+      // Objeto novo a cada clique: o mesmo botão clicado de novo reabre a conversa
+      setContatoWA({ ...(e as CustomEvent<ContatoDaOS>).detail })
+      setWaModalAberto(true)
+    }
+    window.addEventListener(EVENTO_CONTATO_DA_OS, ouvir)
+    return () => window.removeEventListener(EVENTO_CONTATO_DA_OS, ouvir)
+  }, [waDisponivel, modulosPermitidos])
+
   useEffect(() => {
     async function load() {
       const { data: { user } } = await supabase.auth.getUser()
@@ -239,7 +263,7 @@ export default function Sidebar() {
 
   return (
     <>
-      <WhatsAppModal open={waModalAberto} onClose={() => setWaModalAberto(false)} />
+      <WhatsAppModal open={waModalAberto} contato={contatoWA} onClose={() => { setWaModalAberto(false); setContatoWA(null) }} />
       <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/dist/tabler-icons.min.css" />
       <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bebas+Neue&display=swap" />
 

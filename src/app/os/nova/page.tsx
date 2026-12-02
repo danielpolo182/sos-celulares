@@ -5,6 +5,7 @@ import { useState, useRef, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { useRouter } from 'next/navigation'
 import { searchByModel, searchByTAC, validateIMEI, type ModelSpec } from '@/lib/tac-database'
+import { contatarPeloWhatsApp } from '@/lib/whatsapp/contatoDaOs'
 
 // ─── Types ───────────────────────────────────────────────────
 type Cliente = { id: string; nome: string; telefone: string | null; cpf: string | null; data_nascimento: string | null }
@@ -102,8 +103,7 @@ function ModalSalvo({
   function gerarWA() {
     const nome = clienteNome.split(' ')[0]
     const msg = `Olá, ${nome}! 😊 Seu aparelho *${modelo}* foi recebido em nossa assistência técnica.\n\n🔧 *OS Nº ${osNumero}*\n📱 Aparelho: ${modelo}\n🛠 Defeito: ${defeito}\n\nAssim que tivermos novidades, entraremos em contato. Obrigado pela confiança!`
-    const num = clienteTelefone?.replace(/\D/g, '') ?? ''
-    window.open(`https://wa.me/55${num}?text=${encodeURIComponent(msg)}`, '_blank')
+    contatarPeloWhatsApp({ osId, status: 'aberta', telefone: clienteTelefone, mensagem: msg })
   }
 
   return (
