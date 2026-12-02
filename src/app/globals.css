@@ -202,3 +202,143 @@ html, body { overflow-x: hidden; max-width: 100%; }
   .octa-topbar { padding-left: 52px !important; padding-right: 10px !important; overflow-x: auto; }
   .octa-rotulo { display: none; }
 }
+
+/* ── Janela Aprovações (src/components/aprovacoes) ─────────────────────────────────────
+   A fila de publicações e a aba Resultados abrem por cima do sistema. Medidas e cores:
+   docs/marketing/painel/aprovacoes-janela/especificacao.md. Ficam aqui, e não em estilo
+   direto no elemento, as partes que mudam em tela pequena ou com o mouse em cima. */
+@keyframes octaAprovVeu  { from { opacity: 0; } to { opacity: 1; } }
+@keyframes octaAprovSobe { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes octaAprovPe   { from { transform: translateY(100%); } to { transform: none; } }
+@keyframes octaAprovGira { to { transform: rotate(360deg); } }
+
+.octa-aprov-veu {
+  position: fixed; inset: 0; z-index: 2000;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(15, 23, 42, 0.55); backdrop-filter: blur(3px);
+  animation: octaAprovVeu 150ms ease-out;
+}
+.octa-aprov-janela {
+  position: relative; display: flex; flex-direction: column; overflow: hidden;
+  width: min(960px, 100vw - 48px); height: min(860px, 100vh - 48px);
+  border-radius: 16px; background: #f1f5f9; color: #0f172a;
+  box-shadow: 0 24px 64px rgba(2, 6, 23, 0.45), 0 2px 8px rgba(2, 6, 23, 0.2);
+  font-family: 'DM Sans', -apple-system, sans-serif;
+  animation: octaAprovSobe 180ms ease-out;
+}
+.octa-aprov-janela h2, .octa-aprov-janela h3, .octa-aprov-janela p { margin: 0; }
+
+.octa-aprov-cabecalho {
+  display: flex; align-items: center; gap: 12px; flex-shrink: 0;
+  min-height: 64px; padding: 14px 14px 10px 20px; background: #fff;
+}
+.octa-aprov-icone {
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  width: 36px; height: 36px; border-radius: 10px; background: #ede9fe; color: #7c3aed; font-size: 20px;
+}
+.octa-aprov-titulo { font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; color: #0f172a; }
+.octa-aprov-subtitulo { font-size: 12.5px; color: #64748b; line-height: 1.3; }
+.octa-aprov-fechar {
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0; margin-left: auto;
+  width: 36px; height: 36px; border-radius: 8px; border: none; cursor: pointer;
+  background: #f1f5f9; color: #475569; font-size: 18px;
+}
+.octa-aprov-fechar:hover { background: #e2e8f0; }
+.octa-aprov-fechar:disabled { opacity: 0.4; cursor: default; }
+
+.octa-aprov-abas {
+  display: flex; align-items: stretch; flex-shrink: 0;
+  height: 44px; padding: 0 8px; background: #fff; border-bottom: 1px solid #e2e8f0;
+}
+.octa-aprov-aba {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 11px 12px 10px; border: none; border-bottom: 2px solid transparent; background: transparent;
+  font-family: inherit; font-size: 13.5px; font-weight: 500; color: #64748b; white-space: nowrap; cursor: pointer;
+}
+.octa-aprov-aba:hover { color: #0f172a; }
+.octa-aprov-aba[aria-selected="true"] { color: #1d4ed8; font-weight: 600; border-bottom-color: #2563eb; }
+.octa-aprov-aba > i { font-size: 15px; }
+.octa-aprov-fio { width: 1px; margin: 11px 8px; background: #e2e8f0; }
+.octa-aprov-contador {
+  padding: 1px 7px; border-radius: 20px; background: #ede9fe; color: #5b21b6;
+  font-size: 11px; font-weight: 700; line-height: 1.5;
+}
+
+.octa-aprov-conteudo { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 20px 24px 24px; }
+.octa-aprov-grade {
+  display: grid; gap: 16px; align-items: start;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr));
+}
+.octa-aprov-pares {
+  display: grid; gap: 16px; margin-bottom: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+}
+.octa-aprov-cartao {
+  background: #fff; border: 1px solid #e2e8f0; border-radius: 12px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+}
+.octa-aprov-cartao[data-marcado="true"] { border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18); }
+.octa-aprov-cartao[data-painel] { padding: 16px 18px; }
+
+.octa-aprov-botao {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid #cbd5e1;
+  background: #fff; color: #0f172a; font-family: inherit; font-size: 13px; font-weight: 600;
+  white-space: nowrap; text-decoration: none; cursor: pointer;
+}
+.octa-aprov-botao > i { font-size: 15px; }
+.octa-aprov-botao:hover { background: #f8fafc; }
+.octa-aprov-botao[data-estilo="principal"] { background: #2563eb; border-color: #2563eb; color: #fff; box-shadow: 0 1px 3px rgba(37, 99, 235, 0.3); }
+.octa-aprov-botao[data-estilo="principal"]:hover { background: #1d4ed8; border-color: #1d4ed8; }
+.octa-aprov-botao[data-estilo="vazado"] { border-color: #fecaca; color: #b91c1c; }
+.octa-aprov-botao[data-estilo="vazado"]:hover { background: #fef2f2; }
+.octa-aprov-botao[data-estilo="perigo"] { background: #dc2626; border-color: #dc2626; color: #fff; }
+.octa-aprov-botao[data-estilo="perigo"]:hover { background: #b91c1c; border-color: #b91c1c; }
+.octa-aprov-botao:disabled { opacity: 0.5; cursor: default; pointer-events: none; }
+.octa-aprov-janela :focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+
+.octa-aprov-barra {
+  display: flex; align-items: center; gap: 10px; flex-shrink: 0;
+  padding: 12px 20px; background: #fff; border-top: 1px solid #e2e8f0;
+  box-shadow: 0 -4px 12px rgba(15, 23, 42, 0.04);
+}
+.octa-aprov-barra .octa-aprov-botao { height: 40px; }
+.octa-aprov-barra-frase { flex: 1; font-size: 13px; color: #475569; }
+
+.octa-aprov-confirma-veu {
+  position: absolute; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center;
+  padding: 20px; background: rgba(15, 23, 42, 0.45); animation: octaAprovVeu 120ms ease-out;
+}
+.octa-aprov-confirma {
+  width: 100%; max-width: 400px; padding: 20px; border-radius: 14px; background: #fff;
+  box-shadow: 0 16px 40px rgba(2, 6, 23, 0.3);
+}
+.octa-aprov-confirma-botoes { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.octa-aprov-gira { display: inline-block; animation: octaAprovGira 1s linear infinite; }
+
+@media (max-width: 900px) {
+  /* Celular: tela cheia, sem véu, sobe do pé da tela */
+  .octa-aprov-veu { align-items: stretch; background: transparent; backdrop-filter: none; animation: none; }
+  .octa-aprov-janela { width: 100%; height: 100dvh; border-radius: 0; box-shadow: none; animation: octaAprovPe 220ms ease-out; }
+  .octa-aprov-cabecalho { min-height: 56px; padding: 8px 6px 4px 16px; }
+  .octa-aprov-icone { width: 32px; height: 32px; border-radius: 9px; font-size: 18px; }
+  .octa-aprov-subtitulo { display: none; }
+  .octa-aprov-fechar { width: 44px; height: 44px; background: transparent; font-size: 22px; }
+  .octa-aprov-abas { height: 46px; padding: 0; }
+  .octa-aprov-aba { flex: 1 1 auto; padding-left: 4px; padding-right: 4px; font-size: 13px; }
+  .octa-aprov-fio, .octa-aprov-aba > i { display: none; }
+  .octa-aprov-conteudo { padding: 16px 12px 20px; }
+  .octa-aprov-cartao[data-painel] { padding: 14px; }
+  .octa-aprov-botao { height: 44px; font-size: 14px; }
+  .octa-aprov-barra { padding: 10px 12px max(14px, env(safe-area-inset-bottom)); }
+  .octa-aprov-barra-frase { display: none; }
+  .octa-aprov-barra .octa-aprov-botao { height: 48px; }
+  .octa-aprov-barra .octa-aprov-botao[data-estilo="principal"] { flex: 1; }
+  .octa-aprov-confirma-veu { align-items: flex-end; padding: 0; }
+  .octa-aprov-confirma { max-width: none; border-radius: 16px 16px 0 0; padding-bottom: max(20px, env(safe-area-inset-bottom)); }
+  .octa-aprov-confirma-botoes { flex-direction: column; }
+  .octa-aprov-confirma-botoes .octa-aprov-botao { height: 48px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .octa-aprov-veu, .octa-aprov-janela, .octa-aprov-confirma-veu, .octa-aprov-gira { animation: none; }
+}

@@ -7,6 +7,8 @@ import { createClient } from '@/lib/supabase/client'
 import { useRouter } from 'next/navigation'
 import WhatsAppModal from '@/components/WhatsAppModal'
 import { EVENTO_CONTATO_DA_OS, LARGURA_MINIMA_DA_CAIXA, type ContatoDaOS } from '@/lib/whatsapp/contatoDaOs'
+import JanelaAprovacoes from '@/components/aprovacoes/JanelaAprovacoes'
+import { EVENTO_ABRIR_APROVACOES, EVENTO_APROVACOES_FECHOU, abrePeloEndereco, enderecoSemOPedido, pedirParaAbrirAprovacoes } from '@/lib/marketing/janelaAprovacoes'
 
 type NavItem = {
   href: string
@@ -199,6 +201,20 @@ export default function Sidebar() {
     return () => window.removeEventListener(EVENTO_CONTATO_DA_OS, ouvir)
   }, [waDisponivel, modulosPermitidos])
 
+  // Aprovações é uma janela por cima do sistema. Abrem-na o item do menu, os contadores roxos (o da barra
+  // de cima pede por evento) e o endereço antigo /aprovacoes, que chega aqui como /dashboard?aprovacoes=1.
+  const [aprovAberta, setAprovAberta] = useState(false)
+  useEffect(() => {
+    const abrir = (e: Event) => { e.preventDefault(); setMenuAberto(false); setAprovAberta(true) }
+    window.addEventListener(EVENTO_ABRIR_APROVACOES, abrir)
+    if (abrePeloEndereco(window.location.search)) {
+      // O pedido sai do endereço para a janela não reabrir quando a página for recarregada
+      window.history.replaceState(null, '', enderecoSemOPedido(window.location.pathname, window.location.search, window.location.hash))
+      setAprovAberta(true)
+    }
+    return () => window.removeEventListener(EVENTO_ABRIR_APROVACOES, abrir)
+  }, [])
+
   useEffect(() => {
     async function load() {
       const { data: { user } } = await supabase.auth.getUser()
@@ -241,7 +257,9 @@ export default function Sidebar() {
     }
     load()
     const t = setInterval(load, 60000)
-    return () => clearInterval(t)
+    // Ao fechar a janela Aprovações, o contador de pendentes é relido na hora
+    window.addEventListener(EVENTO_APROVACOES_FECHOU, load)
+    return () => { clearInterval(t); window.removeEventListener(EVENTO_APROVACOES_FECHOU, load) }
   }, [supabase])
 
   function itemVisivel(item: NavItem): boolean {
@@ -264,6 +282,7 @@ export default function Sidebar() {
   return (
     <>
       <WhatsAppModal open={waModalAberto} contato={contatoWA} onClose={() => { setWaModalAberto(false); setContatoWA(null) }} />
+      <JanelaAprovacoes aberta={aprovAberta} onFechar={() => setAprovAberta(false)} />
       <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/dist/tabler-icons.min.css" />
       <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bebas+Neue&display=swap" />
 
@@ -326,7 +345,7 @@ export default function Sidebar() {
               <>
                 {/* Quebra a linha: o contador de aprovações fica abaixo do de WhatsApp */}
                 <div style={{ flexBasis: '100%', height: 0 }} />
-                <button onClick={() => router.push('/aprovacoes')} style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: '#c4b5fd', background: 'rgba(167,139,250,0.14)', padding: '3px 8px', borderRadius: 20, border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}>
+                <button onClick={pedirParaAbrirAprovacoes} style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: '#c4b5fd', background: 'rgba(167,139,250,0.14)', padding: '3px 8px', borderRadius: 20, border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}>
                   <i className="ti ti-checklist" style={{ fontSize: 12 }} aria-hidden="true" />
                   {pendAprov} {pendAprov === 1 ? 'aprovação' : 'aprovações'}
                 </button>
@@ -357,6 +376,19 @@ export default function Sidebar() {
                       <i className="ti ti-brand-whatsapp" style={{ fontSize: 13, color: '#6ee7b7', flexShrink: 0 }} aria-hidden="true" />
                       <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>Inbox WhatsApp</span>
                       {pendWA > 0 && <span style={{ fontSize: 10, background: '#16a34a', color: '#fff', borderRadius: 10, padding: '1px 6px', fontWeight: 600 }}>{pendWA}</span>}
+                    </button>
+                  ) : item.href === '/aprovacoes' ? (
+                    // Abre a janela por cima da página atual, como a caixa de entrada do WhatsApp
+                    <button
+                      key={item.href}
+                      onClick={pedirParaAbrirAprovacoes}
+                      style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '7px 10px', borderRadius: 8, marginBottom: 1, background: 'transparent', cursor: 'pointer', border: 'none', width: '100%', textAlign: 'left', fontFamily: "'DM Sans', -apple-system, sans-serif", fontSize: 12.5, fontWeight: 400, color: '#94a3b8', letterSpacing: '-0.01em', whiteSpace: 'nowrap', overflow: 'hidden', transition: 'background 0.12s, color 0.12s' }}
+                      onMouseEnter={e => { e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; e.currentTarget.style.color = '#e2e8f0' }}
+                      onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = '#94a3b8' }}
+                    >
+                      <i className={`ti ${item.icon}`} style={{ fontSize: 15, color: '#64748b', flexShrink: 0 }} aria-hidden="true" />
+                      <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.label}</span>
+                      {pendAprov > 0 && <span style={{ fontSize: 10, background: '#7c3aed', color: '#fff', borderRadius: 10, padding: '1px 6px', fontWeight: 600 }}>{pendAprov}</span>}
                     </button>
                   ) : (
                     <NavItem key={item.href} item={item} />

@@ -3,6 +3,7 @@
 import { useRouter, usePathname } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import { EVENTO_APROVACOES_FECHOU, pedirParaAbrirAprovacoes } from '@/lib/marketing/janelaAprovacoes'
 
 export default function TopBar() {
   const router = useRouter()
@@ -26,7 +27,9 @@ export default function TopBar() {
     }
     load()
     const t = setInterval(load, 60000)
-    return () => clearInterval(t)
+    // Ao fechar a janela Aprovações, o contador de pendentes é relido na hora
+    window.addEventListener(EVENTO_APROVACOES_FECHOU, load)
+    return () => { clearInterval(t); window.removeEventListener(EVENTO_APROVACOES_FECHOU, load) }
   }, [supabase])
 
   if (pathname?.startsWith('/login')) return null
@@ -116,7 +119,8 @@ export default function TopBar() {
 
         {pendencias.aprov > 0 && (
           <button
-            onClick={() => router.push('/aprovacoes')}
+            // O menu lateral abre a janela por cima da página; em página sem o menu, vale o endereço
+            onClick={() => { if (!pedirParaAbrirAprovacoes()) router.push('/aprovacoes') }}
             style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 20, border: '1px solid #ede9fe', background: '#f5f3ff', cursor: 'pointer', transition: 'background 0.1s' }}
             onMouseEnter={e => { e.currentTarget.style.background = '#ede9fe' }}
             onMouseLeave={e => { e.currentTarget.style.background = '#f5f3ff' }}
