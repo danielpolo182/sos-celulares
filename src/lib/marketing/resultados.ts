@@ -34,6 +34,7 @@ export type Entrada = {
   midias: MidiaMedida[]
   /** Contagens por janela, da mais recente para a mais antiga. null = janela sem registro confiável. */
   os: (number | null)[]
+  /** Contatos novos no WhatsApp (contatosNovos), já sem as janelas anteriores ao começo do registro. */
   contatos: (number | null)[]
   /** Contas únicas alcançadas em cada janela, lidas da Meta na hora. null = não deu para ler. */
   alcance: ({ total: number; naoSeguidores: number | null } | null)[]
@@ -88,6 +89,33 @@ export function comparar(valores: (number | null)[]): Comparado {
     atual: valores[0] ?? null,
     media: anteriores.length ? arredondar(anteriores.reduce((a, b) => a + b, 0) / anteriores.length) : null,
   }
+}
+
+/** Uma conversa do WhatsApp e a direção da mensagem mais antiga dela ('entrada', 'saida' ou null se não tem mensagem). */
+export type ConversaCriada = { telefone: string | null; criadoEm: string; primeira: string | null }
+
+// DDD + os 8 últimos dígitos: o mesmo número com ou sem 55 e com ou sem o nono dígito dá a mesma chave
+const chaveDoTelefone = (telefone: string | null): string => {
+  let d = (telefone ?? '').replace(/\D/g, '')
+  if (d.startsWith('55') && d.length >= 12) d = d.slice(2)
+  return d.length >= 10 ? d.slice(0, 2) + d.slice(-8) : ''
+}
+
+/**
+ * Contatos novos por janela: conversas criadas na janela cuja primeira mensagem é de entrada, isto é, a pessoa
+ * procurou a loja. Ficam de fora as conversas que o sistema ou a loja abriram (aviso de OS, consulta do agente,
+ * mensagem enviada pelo celular) e a do WhatsApp do responsável.
+ */
+export function contatosNovos(conversas: ConversaCriada[], js: Janela[], telefonesDoResponsavel: string[] = []): number[] {
+  const fora = new Set(telefonesDoResponsavel.map(chaveDoTelefone).filter(Boolean))
+  const total = js.map(() => 0)
+  for (const c of conversas) {
+    if (c.primeira !== 'entrada' || fora.has(chaveDoTelefone(c.telefone))) continue
+    const t = Math.floor(Date.parse(c.criadoEm) / 1000)      // a janela termina num segundo inteiro: a fração pertence a ele
+    const k = js.findIndex((j) => t >= j.desde && t <= j.ate)
+    if (k >= 0) total[k]++
+  }
+  return total
 }
 
 const tempo = (iso: string | null) => (iso ? Date.parse(iso.replace(/([+-]\d{2})(\d{2})$/, '$1:$2')) || 0 : 0)

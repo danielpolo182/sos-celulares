@@ -1,7 +1,7 @@
 // Conferência dos cálculos da aba Resultados (página Aprovações). Tudo em memória.
 // Rodar: node --no-warnings src/lib/marketing/conferir-resultados.mjs
 import assert from 'node:assert/strict'
-import { janelas, mediana, horarioDaGrade, nomeDoServico, comparar, montarResultados, MIN_PARA_COMPARAR } from './resultados.ts'
+import { janelas, mediana, horarioDaGrade, nomeDoServico, comparar, contatosNovos, montarResultados, MIN_PARA_COMPARAR } from './resultados.ts'
 import { diaDaMeta, janelaDoDia } from './metricas.ts'
 
 let feitos = 0
@@ -52,6 +52,50 @@ caso('comparação: últimos 7 dias contra a média das janelas anteriores que t
   assert.deepEqual(comparar([5, null, 10, null, null]), { atual: 5, media: 10 })
   assert.deepEqual(comparar([5, null, null, null, null]), { atual: 5, media: null })
   assert.deepEqual(comparar([null, 3, 3, 3, 3]), { atual: null, media: 3 })
+})
+
+// ---------- contatos novos no WhatsApp ----------
+
+const JS = janelas(AGORA, 5)
+const conversa = (criadoEm, primeira, telefone = '5541999990001') => ({ telefone, criadoEm, primeira })
+
+caso('contato novo: só a conversa que começou com mensagem de quem procurou a loja', () => {
+  const conversas = [
+    conversa('2026-12-01T14:00:00.120+00:00', 'entrada'),                     // cliente escreveu primeiro
+    conversa('2026-12-01T15:00:00+00:00', 'saida', '5541999990002'),          // aviso de OS ou loja escreveu primeiro
+    conversa('2026-12-01T16:00:00+00:00', null, '5541999990003'),             // conversa sem nenhuma mensagem
+    conversa('2026-11-30T09:00:00+00:00', 'entrada', '5541999990004'),
+  ]
+  assert.deepEqual(contatosNovos(conversas, JS), [2, 0, 0, 0, 0])
+  // Quem só respondeu a um aviso não procurou a loja: a primeira mensagem continua sendo a de saída
+  assert.deepEqual(contatosNovos([conversa('2026-12-01T15:00:00+00:00', 'saida')], JS), [0, 0, 0, 0, 0])
+  assert.deepEqual(contatosNovos([], JS), [0, 0, 0, 0, 0])
+})
+
+caso('contato novo: o WhatsApp do responsável fica de fora, com ou sem 55 e nono dígito', () => {
+  const dele = (telefone) => contatosNovos([conversa('2026-12-01T14:00:00+00:00', 'entrada', telefone)], JS, ['41 98765-4321'])[0]
+  assert.equal(dele('5541987654321'), 0)
+  assert.equal(dele('554187654321'), 0)              // o provedor às vezes entrega sem o nono dígito
+  assert.equal(dele('41987654321'), 0)
+  assert.equal(dele('5541987654322'), 1)             // outro número
+  assert.equal(dele('5511987654321'), 1)             // mesmo número em outro DDD
+  // Responsável cadastrado com 55, ou não cadastrado
+  assert.equal(contatosNovos([conversa('2026-12-01T14:00:00+00:00', 'entrada', '554187654321')], JS, ['5541987654321'])[0], 0)
+  assert.equal(contatosNovos([conversa('2026-12-01T14:00:00+00:00', 'entrada', '5541987654321')], JS, [''])[0], 1)
+  assert.equal(contatosNovos([conversa('2026-12-01T14:00:00+00:00', 'entrada', null)], JS, ['41 98765-4321'])[0], 1)
+})
+
+caso('contato novo: cada conversa cai na janela em que foi criada', () => {
+  const em = (segundos, fracao = '') => conversa(new Date(segundos * 1000).toISOString().replace('.000Z', fracao + 'Z'), 'entrada')
+  const conversas = [
+    em(JS[0].desde),                 // primeiro segundo da janela mais recente
+    em(JS[1].ate, '.730'),           // último segundo da anterior, com fração: ainda é dela
+    em(JS[1].desde),
+    em(JS[4].desde),
+    em(JS[4].desde - 1),             // antes da janela mais antiga: não entra em nenhuma
+    conversa('data ruim', 'entrada'),
+  ]
+  assert.deepEqual(contatosNovos(conversas, JS), [1, 2, 0, 0, 1])
 })
 
 // ---------- o painel inteiro ----------

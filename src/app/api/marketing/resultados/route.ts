@@ -1,6 +1,6 @@
 // src/app/api/marketing/resultados/route.ts
 // Aba Resultados da página /aprovacoes: junta o que a coleta gravou (marketing_metricas, marketing_conta_dia),
-// as contagens do OctaOS (ordens de serviço e contatos novos do WhatsApp) e duas leituras ao vivo da Meta
+// as contagens do OctaOS (ordens de serviço e contatos novos do WhatsApp: só quem escreveu primeiro) e duas leituras ao vivo da Meta
 // (contas únicas alcançadas por semana e cidades dos seguidores). Só números; nenhum dado de cliente sai daqui.
 // Só responde para usuário logado cuja loja tem a fila ligada. Tudo é lido com a sessão: a política de loja
 // decide o que ela enxerga. O token do Instagram fica no servidor.
@@ -9,13 +9,15 @@ import { createClient } from '@/lib/supabase/server'
 import { HORARIOS_PADRAO } from '@/lib/marketing/grade'
 import { totaisDaConta, cidadesDosSeguidores } from '@/lib/marketing/instagram'
 import { lerMetricas, lerDivisao } from '@/lib/marketing/metricas'
-import { janelas, montarResultados, SEMANAS, type DiaDaConta, type MidiaMedida } from '@/lib/marketing/resultados'
+import { contatosNovos, janelas, montarResultados, SEMANAS, type ConversaCriada, type DiaDaConta, type MidiaMedida } from '@/lib/marketing/resultados'
+import { lerConfigBot } from '@/lib/whatsapp/botRegras'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
 
 const ESPERA_META_MS = 6_000      // a tela não fica presa se a Meta demorar: cai para o que está gravado
 const DIAS_DE_MIDIA = 60
+const TETO_DE_CONVERSAS = 1000    // o banco devolve no máximo isto por leitura: chegando aqui, o número não é confiável
 
 /** Devolve null em vez de falhar ou de esperar demais. */
 async function semTravar<T>(promessa: Promise<T>): Promise<T | null> {
@@ -35,11 +37,27 @@ export async function GET() {
   const agora = new Date()
   const js = janelas(agora, SEMANAS)
   const iso = (segundos: number) => new Date(segundos * 1000).toISOString()
-  const contar = async (tabela: 'ordens_servico' | 'wa_conversas', coluna: string, k: number): Promise<number | null> => {
-    let consulta = supabase.from(tabela).select('id', { count: 'exact', head: true }).gte(coluna, iso(js[k].desde)).lte(coluna, iso(js[k].ate))
-    if (tabela === 'ordens_servico') consulta = consulta.is('deleted_at', null)
-    const { count, error: erro } = await consulta
+  const contarOS = async (k: number): Promise<number | null> => {
+    const { count, error: erro } = await supabase.from('ordens_servico').select('id', { count: 'exact', head: true })
+      .gte('created_at', iso(js[k].desde)).lte('created_at', iso(js[k].ate)).is('deleted_at', null)
     return erro ? null : count ?? 0
+  }
+  // Contato novo é a conversa que a pessoa abriu. Aviso de OS, consulta do agente e mensagem enviada pelo celular
+  // também criam conversa, então cada uma vem com a sua mensagem mais antiga e a regra (contatosNovos) decide.
+  const contarContatos = async (): Promise<(number | null)[]> => {
+    const [conversas, wa] = await Promise.all([
+      supabase.from('wa_conversas').select('telefone, criado_em, wa_mensagens(direcao, criado_em)')
+        .gte('criado_em', iso(js[SEMANAS - 1].desde))
+        .order('criado_em', { ascending: false })
+        .order('criado_em', { referencedTable: 'wa_mensagens', ascending: true })
+        .limit(1, { referencedTable: 'wa_mensagens' })
+        .limit(TETO_DE_CONVERSAS),
+      supabase.from('wa_config').select('bot_config').limit(1).maybeSingle(),
+    ])
+    if (conversas.error || !conversas.data || conversas.data.length >= TETO_DE_CONVERSAS) return js.map(() => null)
+    const linhas = conversas.data as unknown as { telefone: string | null; criado_em: string; wa_mensagens: { direcao: string }[] | null }[]
+    const lista: ConversaCriada[] = linhas.map((c) => ({ telefone: c.telefone, criadoEm: c.criado_em, primeira: c.wa_mensagens?.[0]?.direcao ?? null }))
+    return contatosNovos(lista, js, [lerConfigBot(wa.data?.bot_config).dono_telefone])
   }
 
   const token = process.env.INSTAGRAM_TOKEN
@@ -60,8 +78,8 @@ export async function GET() {
     supabase.from('marketing_metricas').select('ig_media_id, produto, publicado_em, link, fila_id, titulo, dados, numeros, poucos_espectadores')
       .gte('publicado_em', new Date(agora.getTime() - DIAS_DE_MIDIA * 86_400_000).toISOString()).order('publicado_em', { ascending: false }).limit(400),
     supabase.from('wa_conversas').select('criado_em').order('criado_em', { ascending: true }).limit(1).maybeSingle(),
-    Promise.all(js.map((_, k) => contar('ordens_servico', 'created_at', k))),
-    Promise.all(js.map((_, k) => contar('wa_conversas', 'criado_em', k))),
+    Promise.all(js.map((_, k) => contarOS(k))),
+    contarContatos(),
     Promise.all(js.map((_, k) => alcanceDaJanela(k))),
     token && igId ? semTravar(cidadesDosSeguidores(igId, token)) : null,
   ])
