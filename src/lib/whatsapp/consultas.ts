@@ -4,10 +4,11 @@
 // aprendeu para as próximas perguntas iguais.
 import { SupabaseClient } from '@supabase/supabase-js'
 import { sendMessage, sendMessageIds, sendTemplateIds, variantesDeTelefone, WaConfig } from './send'
-import { ConfigBot, carregarConfigBot, liberarBot, mesmoTelefone } from './botRegras'
+import { ConfigBot, carregarConfigBot, liberarBot, mesmoTelefone, pausaEhManual } from './botRegras'
 import { janelaAberta } from './janela'
 import { registrarNaConversa } from './notify'
-import { redigirRespostaAoCliente } from './bot'
+import { interpretarMensagemDoResponsavel, redigirRespostaAoCliente } from './bot'
+import { MARCA_RESOLVIDA_POR_FORA, decidirAcao, textoDaConfirmacao, textoDaLista } from './consultaIntencao'
 
 /** Modelo aprovado usado quando o responsável não falou com a loja nas últimas 24h. */
 export const MODELO_CONSULTA = 'consulta_interna'
@@ -210,32 +211,69 @@ export async function tratarRespostaDoResponsavel(args: {
   // Sem consulta pendente, o responsável é um contato comum (ele também testa o atendimento)
   if (error || pendentes.length === 0) return false
 
-  let texto = args.texto.trim()
-  let consulta = args.citada ? pendentes.find(c => (c.ids_mensagem ?? []).includes(args.citada as string)) : undefined
+  const texto = args.texto.trim()
+  const posicaoCitada = args.citada ? pendentes.findIndex(c => (c.ids_mensagem ?? []).includes(args.citada as string)) : -1
+  const citada = posicaoCitada >= 0 ? posicaoCitada : null
+  const clientes = await Promise.all(pendentes.map(c => clienteDaConversa(supabase, c.conversa_id)))
+  const linhas = pendentes.map((c, i) => `${i + 1}) ${clientes[i].rotulo}: ${c.assunto}`)
 
-  if (!consulta && pendentes.length > 1) {
-    // "2 pode fazer por 380": o número escolhe a consulta da lista enviada antes
-    const m = texto.match(/^(\d{1,2})[\s).:-]+([\s\S]+)$/)
-    const indice = m ? Number(m[1]) - 1 : -1
-    if (m && pendentes[indice]) {
-      consulta = pendentes[indice]
-      texto = m[2].trim()
-    } else {
-      const lista = await Promise.all(pendentes.map(async (c, i) =>
-        `${i + 1}) ${(await clienteDaConversa(supabase, c.conversa_id)).rotulo}: ${c.assunto}`))
-      await avisarResponsavel(supabase, filialId, envio, remetente,
-        `Tenho ${pendentes.length} consultas aguardando:\n${lista.join('\n')}\n\nResponda citando a consulta, ou comece a mensagem pelo número dela (ex.: "1 pode fazer por 380").`)
-      return true
-    }
+  // A IA lê a intenção (resposta para repassar ou "já resolvi por fora"); se ela falhar, vale a regra de antes
+  const interpretacao = await interpretarMensagemDoResponsavel({
+    configBot: config, texto, citada,
+    pendentes: pendentes.map((c, i) => ({
+      cliente: clientes[i].nome ?? `telefone final ${clientes[i].telefone.slice(-4)}`, assunto: c.assunto, pergunta: c.pergunta,
+    })),
+  })
+  const acao = decidirAcao({ total: pendentes.length, texto, citada, interpretacao })
+
+  if (acao.tipo === 'listar') {
+    await avisarResponsavel(supabase, filialId, envio, remetente, textoDaLista(linhas))
+    return true
   }
-  consulta ??= pendentes[0]
 
+  if (acao.tipo === 'resolver') {
+    try {
+      const fechadas: string[] = []
+      for (const i of acao.indices) if (await fecharSemResponder(supabase, pendentes[i])) fechadas.push(linhas[i])
+      await avisarResponsavel(supabase, filialId, envio, remetente,
+        fechadas.length ? textoDaConfirmacao(fechadas) : 'Essas consultas já estavam fechadas. Não mandei nada ao cliente.')
+    } catch (e) {
+      console.error('[WA consulta] fechar sem responder', e)
+      await avisarResponsavel(supabase, filialId, envio, remetente,
+        'Não consegui tirar a consulta da lista. Ela sai sozinha 24 horas depois de aberta.').catch(() => {})
+    }
+    return true
+  }
+
+  const consulta = pendentes[acao.indice]
   try {
-    await responderConsulta(supabase, filialId, envio, config, consulta, texto, remetente)
+    await responderConsulta(supabase, filialId, envio, config, consulta, acao.texto, remetente)
   } catch (e) {
     console.error('[WA consulta] repassar resposta', e)
     await avisarResponsavel(supabase, filialId, envio, remetente,
       `Não consegui repassar sua resposta sobre "${consulta.assunto}". Responda o cliente direto pelo WhatsApp da loja.`).catch(() => {})
+  }
+  return true
+}
+
+/**
+ * O responsável avisou que já tratou do assunto por fora: a consulta fecha sem mensagem ao cliente e
+ * sem virar conhecimento (a frase dele não responde a pergunta). Devolve false se outra execução já a fechou.
+ */
+async function fecharSemResponder(supabase: SupabaseClient, consulta: Consulta): Promise<boolean> {
+  const { data, error } = await supabase.from('wa_consultas')
+    .update({ status: 'respondida', resposta: MARCA_RESOLVIDA_POR_FORA, respondido_em: new Date().toISOString() })
+    .eq('id', consulta.id).in('status', ['aberta', 'expirada']).select('id')
+  if (error) throw new Error(error.message)
+  if (!data?.length) return false
+
+  // O prazo vencido deixou a conversa pendente no Inbox: ela volta para o agente.
+  // Pausa ligada pelo botão é decisão de quem atende e continua valendo.
+  if (consulta.status === 'expirada') {
+    const { data: conversa } = await supabase.from('wa_conversas').select('status, bot_pausado_ate').eq('id', consulta.conversa_id).maybeSingle()
+    if (conversa?.status === 'humano' && !pausaEhManual(conversa.bot_pausado_ate as string | null)) {
+      await supabase.from('wa_conversas').update({ status: 'bot' }).eq('id', consulta.conversa_id)
+    }
   }
   return true
 }
@@ -281,7 +319,7 @@ async function responderConsulta(
 export async function expirarConsultas(supabase: SupabaseClient, filialId: string, envio: WaConfig): Promise<void> {
   const { data, error } = await supabase
     .from('wa_consultas')
-    .select('id, conversa_id, assunto')
+    .select('id, conversa_id, assunto, ids_mensagem')
     .eq('filial_id', filialId)
     .eq('status', 'aberta')
     .lte('expira_em', new Date().toISOString())
@@ -303,8 +341,15 @@ export async function expirarConsultas(supabase: SupabaseClient, filialId: strin
       await supabase.from('wa_conversas').update({ status: 'humano' }).eq('id', c.conversa_id)
       if (config?.dono_telefone) {
         const dono = config.dono_telefone.startsWith('55') && config.dono_telefone.length >= 12 ? config.dono_telefone : `55${config.dono_telefone}`
-        await avisarResponsavel(supabase, filialId, envio, dono,
-          `⏰ Consulta sem resposta: ${cliente.rotulo}, ${c.assunto}. Avisei o cliente que ainda estou confirmando. Você ainda pode responder citando a consulta.`)
+        const lembrete = `⏰ Consulta sem resposta: ${cliente.rotulo}, ${c.assunto}. Avisei o cliente que ainda estou confirmando. Você ainda pode responder citando esta mensagem ou a consulta. Se já resolveu por fora, me avise que eu tiro da lista.`
+        const ids = await sendMessageIds(envio, dono, lembrete)
+        // Citar o lembrete vale tanto quanto citar a consulta
+        if (ids.length) {
+          const { error: erroIds } = await supabase.from('wa_consultas')
+            .update({ ids_mensagem: [...((c.ids_mensagem as string[] | null) ?? []), ...ids] }).eq('id', c.id)
+          if (erroIds) console.error('[WA consulta] guardar id do lembrete', erroIds.message)
+        }
+        try { await registrarNaConversa(supabase, filialId, dono, null, lembrete, ids[0] ?? null) } catch { /* histórico não é crítico */ }
       }
     } catch (e) {
       console.error('[WA consulta] prazo vencido', e)

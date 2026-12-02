@@ -222,10 +222,11 @@ export async function processarMensagem(
       if (!ctx.botAtivo) return
       if (!ctx.envio) { await rastro('não respondeu: o envio de mensagens não está configurado (chave ou número da YCloud)', true); return }
 
-      // Resposta do responsável a uma consulta do agente: é repassada ao cliente e não segue como atendimento
+      // Mensagem do responsável com consulta pendente: vira resposta ao cliente, fecha a consulta que ele
+      // já resolveu por fora ou recebe a lista de pendentes. Não segue como atendimento.
       if ((norm.tipo === 'texto' || audioTranscrito) && await tratarRespostaDoResponsavel({
         supabase, filialId: ctx.filialId, envio: ctx.envio, remetente: telefone, texto, citada: msg.context?.id ?? null,
-      })) { await rastro('mensagem do responsável tratada como resposta a uma consulta do agente'); return }
+      })) { await rastro('mensagem do responsável tratada como assunto de consulta do agente'); return }
 
       // Quem escreve em várias mensagens seguidas recebe uma resposta só, dada à última delas
       const ehAMaisRecente = async () => {

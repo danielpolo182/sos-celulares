@@ -14,6 +14,7 @@ import { consultarTabelaDePrecos } from './precos'
 import { WA_MEDIA_BUCKET } from './media'
 import { contextoDeDataParaOAgente } from '@/lib/feriados'
 import { MARCA_SILENCIO, pediuSilencio } from './encerramento'
+import { ConsultaParaInterpretar, Interpretacao, lerInterpretacao, pedidoDeInterpretacao } from './consultaIntencao'
 
 // Modelo rápido e de baixo custo, adequado ao volume de um atendimento por
 // mensagem. WA_BOT_MODEL troca por um mais capaz sem mexer no código.
@@ -639,6 +640,36 @@ O responsável da loja acabou de responder a uma consulta sua. Escreva a mensage
     console.error('[WA bot] redigir resposta do responsável', e)
   }
   return respostaDoResponsavel
+}
+
+// A mensagem do responsável espera por esta leitura antes de qualquer ação: se a IA demorar, segue sem ela
+const ESPERA_DA_INTERPRETACAO_MS = 15_000
+
+/**
+ * Lê a mensagem do responsável quando há consulta pendente: é resposta para repassar, aviso de que ele
+ * já resolveu por fora, ou não dá para saber. Devolve null se a IA falhar; quem chama segue sem ela.
+ */
+export async function interpretarMensagemDoResponsavel(args: {
+  configBot: Pick<ConfigBot, 'modelo'> | null
+  pendentes: ConsultaParaInterpretar[]
+  texto: string
+  /** Posição, na lista de pendentes, da consulta que ele citou; null se não citou. */
+  citada: number | null
+}): Promise<Interpretacao | null> {
+  try {
+    const pedido = pedidoDeInterpretacao(args.pendentes, args.texto, args.citada)
+    const response = await getClient().messages.create({
+      model: modeloDe(args.configBot),
+      max_tokens: MAX_TOKENS,
+      system: pedido.sistema,
+      messages: [{ role: 'user', content: pedido.usuario }],
+    }, { timeout: ESPERA_DA_INTERPRETACAO_MS, maxRetries: 0 })
+    if (response.stop_reason === 'refusal') return null
+    return lerInterpretacao(textoDa(response), args.pendentes.length)
+  } catch (e) {
+    console.error('[WA bot] interpretar mensagem do responsável', e instanceof Error ? e.message : e)
+    return null
+  }
 }
 
 /** Traduz as falhas mais comuns da API da Anthropic para algo que o dono da loja consegue resolver. */
