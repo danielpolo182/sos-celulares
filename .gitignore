@@ -39,3 +39,7 @@ supabase-pix-migration.sql
 
 # Paginas HTML salvas como referencia
 Adicionar compra - Gest*
+
+# Aplicativo Android da bancada: o que é gerado na montagem fica fora do git
+android-bancada/.montagem/
+android-bancada/saida/
