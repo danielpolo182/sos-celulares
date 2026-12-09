@@ -5,7 +5,7 @@ export function GET() {
   return new Response(JSON.stringify({
     name: 'Bancada · OctaOS',
     short_name: 'Bancada',
-    description: 'Marca a ordem de serviço como pronta e avisa o cliente pelo WhatsApp.',
+    description: 'Marca a ordem de serviço como pronta, avisa o cliente pelo WhatsApp e conclui a entrega.',
     start_url: '/bancada',
     scope: '/bancada',
     display: 'standalone',
