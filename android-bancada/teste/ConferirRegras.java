@@ -67,6 +67,16 @@ public class ConferirRegras {
     igual(Regras.horaDeRecarregar(agora, agora - 1 * h, agora - 1 * h), false, "carga há 1 h");
     igual(Regras.horaDeRecarregar(agora, agora - 24 * h, agora - 10 * min), true, "exatamente no limite");
 
+    // Erro do servidor na página principal vira a tela de nova tentativa; 404 e afins não
+    igual(Regras.erroDeServidor(500), true, "500");
+    igual(Regras.erroDeServidor(502), true, "502");
+    igual(Regras.erroDeServidor(504), true, "504");
+    igual(Regras.erroDeServidor(599), true, "599");
+    igual(Regras.erroDeServidor(200), false, "200");
+    igual(Regras.erroDeServidor(307), false, "307");
+    igual(Regras.erroDeServidor(404), false, "404");
+    igual(Regras.erroDeServidor(600), false, "600");
+
     System.out.println("regras: " + casos + " casos ok");
   }
 }

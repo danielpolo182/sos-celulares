@@ -39,6 +39,11 @@ public final class Regras {
     return Destino.VOLTAR_AO_INICIO;
   }
 
+  // Erro do servidor (5xx) na página principal: vale a mesma tela de nova tentativa da falta de conexão
+  public static boolean erroDeServidor(int statusHttp) {
+    return statusHttp >= 500 && statusHttp <= 599;
+  }
+
   public static boolean horaDeRecarregar(long agora, long ultimaCarga, long ultimoToque) {
     return agora - ultimaCarga >= RECARGA_MS && agora - ultimoToque >= PARADO_MS;
   }

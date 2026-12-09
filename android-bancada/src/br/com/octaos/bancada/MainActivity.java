@@ -21,6 +21,7 @@ import android.webkit.RenderProcessGoneDetail;
 import android.webkit.SslErrorHandler;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -116,7 +117,7 @@ public class MainActivity extends Activity {
     caixa.setPadding(margem, margem, margem, margem);
 
     TextView titulo = new TextView(this);
-    titulo.setText("Sem conexão");
+    titulo.setText("Sem conexão com o sistema");
     titulo.setTextColor(Color.rgb(0xf8, 0xfa, 0xfc));
     titulo.setTextSize(26);
     titulo.setTypeface(Typeface.DEFAULT_BOLD);
@@ -210,6 +211,12 @@ public class MainActivity extends Activity {
     @Override public void onReceivedError(WebView view, int codigo, String descricao, String url) {
       // Antes do Android 6 só existe este aviso, e ele vale para a página principal
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) mostrarFalha();
+    }
+
+    // Erro do servidor (502, 504...) na página principal: sem isto a página de erro ficaria na tela
+    // até a recarga do dia seguinte, já que o aplicativo não tem botão de recarregar
+    @Override public void onReceivedHttpError(WebView view, WebResourceRequest pedido, WebResourceResponse resposta) {
+      if (pedido.isForMainFrame() && Regras.erroDeServidor(resposta.getStatusCode())) mostrarFalha();
     }
 
     @Override public void onReceivedSslError(WebView view, SslErrorHandler decisao, SslError erro) {
