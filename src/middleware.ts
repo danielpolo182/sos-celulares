@@ -38,19 +38,9 @@ export async function middleware(request: NextRequest) {
   const isFilaRelogio = path === '/api/marketing/fila/relogio'
   // TEMPORÁRIO: votação da família (casa de praia), aberta para quem não tem login no sistema
   const isCasaDaPraia = path.startsWith('/casa-da-praia/') || path.startsWith('/api/casa-da-praia/')
-  // TEMPORÁRIO: APK do aplicativo da bancada, para o Daniel baixar no celular sem login.
-  // Sai daqui junto com o arquivo public/SOS-Bancada.apk, assim que ele avisar que baixou.
-  const APK_DA_BANCADA = '/SOS-Bancada.apk'
-  const isApkDaBancada = path === APK_DA_BANCADA
-  // Endereço digitado à mão no celular: vale com maiúsculas e minúsculas trocadas e pelo atalho /apk
-  if (!isApkDaBancada && [APK_DA_BANCADA.toLowerCase(), '/apk'].includes(path.toLowerCase())) {
-    const url = request.nextUrl.clone()
-    url.pathname = APK_DA_BANCADA
-    return NextResponse.redirect(url)
-  }
 
   // Não autenticado — redireciona para login
-  if (!user && !isLoginPage && !isRoot && !isCadastro && !isAuthCallback && !isWaWebhook && !isWaCron && !isFilaRelogio && !isCasaDaPraia && !isApkDaBancada) {
+  if (!user && !isLoginPage && !isRoot && !isCadastro && !isAuthCallback && !isWaWebhook && !isWaCron && !isFilaRelogio && !isCasaDaPraia) {
     const url = request.nextUrl.clone()
     url.pathname = '/login'
     return NextResponse.redirect(url)
