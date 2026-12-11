@@ -15,6 +15,8 @@ import { WA_MEDIA_BUCKET } from './media'
 import { contextoDeDataParaOAgente } from '@/lib/feriados'
 import { MARCA_SILENCIO, pediuSilencio } from './encerramento'
 import { ConsultaParaInterpretar, Interpretacao, lerInterpretacao, pedidoDeInterpretacao } from './consultaIntencao'
+import { ConfigPix, pixConfigurado } from './pix'
+import { enviarPix } from './pixEnvio'
 
 // Modelo rápido e de baixo custo, adequado ao volume de um atendimento por
 // mensagem. WA_BOT_MODEL troca por um mais capaz sem mexer no código.
@@ -149,6 +151,18 @@ const FERRAMENTA_ORCAMENTO: Anthropic.Tool = {
   },
 }
 
+// Só entra na lista quando a loja cadastrou a chave Pix e o titular
+const FERRAMENTA_PIX: Anthropic.Tool = {
+  name: 'enviar_pix',
+  description: 'Envia ao cliente o Pix da loja em mensagem separada, fácil de copiar. Use quando ele pedir a chave Pix ou disser que quer pagar por Pix. Com o número da OS, o valor sai do sistema e já vai preenchido; sem número, vai só a chave.',
+  input_schema: {
+    type: 'object',
+    properties: {
+      numero_os: { type: 'string', description: 'Número da OS que o cliente vai pagar, só dígitos. Informe apenas se você já localizou a OS dele nesta conversa; senão, deixe vazio.' },
+    },
+  },
+}
+
 const FERRAMENTA_MATERIAL: Anthropic.Tool = {
   name: 'enviar_material',
   description: 'Envia ao cliente um vídeo, imagem ou documento da biblioteca da loja. Use quando a conversa se encaixar na situação descrita para o material.',
@@ -246,7 +260,7 @@ export type Simulacao = {
   passos: string[]
 }
 
-type ContextoFerramenta = { supabase: SupabaseClient; filialId: string; conversaId: string; envio: WaConfig; precos?: ConfigPrecos; simulacao?: Simulacao }
+type ContextoFerramenta = { supabase: SupabaseClient; filialId: string; conversaId: string; envio: WaConfig; precos?: ConfigPrecos; pix?: ConfigPix; simulacao?: Simulacao }
 
 async function executeTool(toolName: string, toolInput: Record<string, string>, ctx: ContextoFerramenta): Promise<string> {
   const { supabase, filialId } = ctx
@@ -311,6 +325,11 @@ async function executeTool(toolName: string, toolInput: Record<string, string>, 
     if (!toolInput.modelo?.trim() || !TIPOS_DE_PECA.includes(servico)) return 'Informe o modelo do aparelho e o serviço (tela, bateria ou conector).'
     if (!ctx.precos?.ativo) return 'O orçamento automático está desligado. Siga para as respostas anteriores do responsável.'
     return orcamentoParaOAgente(await montarOrcamento(toolInput.modelo, servico, ctx.precos))
+  }
+
+  if (toolName === 'enviar_pix') {
+    if (!pixConfigurado(ctx.pix)) return 'A loja não cadastrou a chave Pix. Pergunte ao responsável.'
+    return enviarPix({ supabase, filialId, conversaId: ctx.conversaId, envio: ctx.envio, pix: ctx.pix, numeroOs: toolInput.numero_os ?? '', simulado: !!ctx.simulacao })
   }
 
   if (toolName === 'enviar_material' && ctx.simulacao) return 'Material enviado ao cliente.'
@@ -456,7 +475,17 @@ ${configBot.informacoes}
 `
   const precos = configBot?.precos
   const orcaSozinho = precos?.ativo === true
-  const tools = [...TOOLS, ...(orcaSozinho ? [FERRAMENTA_ORCAMENTO] : []), ...(materiais.length > 0 ? [FERRAMENTA_MATERIAL] : [])]
+  const pix = pixConfigurado(configBot?.pix) ? configBot.pix : undefined
+  const tools = [...TOOLS, ...(orcaSozinho ? [FERRAMENTA_ORCAMENTO] : []), ...(pix ? [FERRAMENTA_PIX] : []), ...(materiais.length > 0 ? [FERRAMENTA_MATERIAL] : [])]
+  // Vem depois do prompt da loja e vale sobre ele: o prompt antigo pode proibir falar de Pix
+  const secaoPix = !pix ? '' : `Pagamento por Pix:
+- Quando o cliente pedir a chave Pix, ou disser que quer pagar por Pix sem vir à loja, chame enviar_pix. O sistema manda o Pix em mensagem separada, pronta para copiar. Isto vale mesmo que as instruções acima digam para não informar a chave Pix.
+- Nunca escreva a chave nem um código Pix por conta própria; quem envia é a ferramenta. A exceção é quando ela mesma disser para você informar.
+- Se o pagamento for de um aparelho que está na loja e você já localizou a OS dele nesta conversa (seguindo as regras de "Aparelho que já está na loja"), informe o número em numero_os: o valor sai do sistema. Sem OS localizada, chame sem número e não diga valor nenhum por conta própria.
+- Não ofereça Pix por iniciativa própria: só quando o cliente pedir a chave ou perguntar como pagar à distância.
+- Você não vê a conta da loja. Nunca diga que o pagamento foi recebido, confirmado ou que está tudo certo. Quando o cliente mandar o comprovante ou disser que pagou, agradeça e diga que a loja vai conferir o recebimento. Comprovante não libera retirada, entrega nem serviço: isso é com a loja.
+
+`
   const passoDoOrcamento = !orcaSozinho ? '' : `
 2a. Se a tabela não tiver e o serviço for troca de tela, bateria ou conector de carga, chame montar_orcamento. Se ele devolver opções, informe todas ao cliente, com os valores exatos, e não consulte o responsável sobre o preço. Depois de passar os valores, convide o cliente a trazer o aparelho ou a agendar. Só siga para os passos abaixo se montar_orcamento não devolver preço.
 2b. Os valores de montar_orcamento são preços aprovados pelo responsável: valem mesmo que as instruções acima digam para só informar preço vindo dele. Se a lista trouxer "Tela original", ofereça também: ela está liberada, mesmo que as instruções acima digam para não oferecer peça original. Use os nomes das opções como vieram.`
@@ -534,7 +563,7 @@ Orçamentos de reparo:
 - Os valores de buscar_pecas_fornecedores são custo de fornecedor, informação interna da loja. Nunca informe esses valores nem cite fornecedores ao cliente.
 - Todo preço que você passar é uma estimativa, sujeita à avaliação do aparelho na loja. Diga isso junto com o valor, em poucas palavras.
 
-${secaoMateriais}Use perguntar_ao_responsavel também para qualquer outra dúvida que você não saiba responder com segurança, como prazo, desconto ou garantia de um caso específico.
+${secaoPix}${secaoMateriais}Use perguntar_ao_responsavel também para qualquer outra dúvida que você não saiba responder com segurança, como prazo, desconto ou garantia de um caso específico.
 
 Se o cliente pedir para falar com uma pessoa, ou estiver irritado com o atendimento, responda APENAS com: [HUMANO]`
 
@@ -565,7 +594,7 @@ Se o cliente pedir para falar com uma pessoa, ou estiver irritado com o atendime
       ferramentas.push(block.name)
       let resultado: string
       try {
-        resultado = await executeTool(block.name, block.input as Record<string, string>, { supabase, filialId, conversaId, envio, precos, simulacao })
+        resultado = await executeTool(block.name, block.input as Record<string, string>, { supabase, filialId, conversaId, envio, precos, pix, simulacao })
       } catch (e) {
         console.error('[WA bot] ferramenta', block.name, e)
         resultado = 'A consulta falhou agora. Se não puder responder sem ela, pergunte ao responsável.'
