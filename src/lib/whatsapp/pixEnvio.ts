@@ -24,7 +24,7 @@ export async function enviarMensagensDoPix(
 }
 
 const reais = (v: number) => `R$ ${v.toFixed(2).replace('.', ',')}`
-const DEPOIS = 'Agora escreva só uma frase curta pedindo que ele mande o comprovante quando pagar. Não repita a chave nem o valor, e não diga que o pagamento está confirmado.'
+const DEPOIS = 'Agora escreva só uma frase curta pedindo que ele mande o comprovante quando pagar. Não repita a chave, o código nem o valor, e não diga que o pagamento está confirmado.'
 
 /** Ferramenta enviar_pix do agente. O valor vem da OS no sistema; a IA só informa o número dela. */
 export async function enviarPix(args: {
@@ -58,7 +58,7 @@ export async function enviarPix(args: {
   }
 
   const oQueFoi = pedido.valor
-    ? `a chave Pix e o valor de ${reais(pedido.valor)} da OS ${pedido.os}`
+    ? `o Pix de ${reais(pedido.valor)} da OS ${pedido.os}, com o valor já preenchido`
     : 'a chave Pix da loja, sem valor'
   if (args.simulado) return `Pix enviado ao cliente em mensagem separada (${oQueFoi}; titular ${pix.titular}).${observacao} ${DEPOIS}`
 
@@ -67,7 +67,7 @@ export async function enviarPix(args: {
   const naMao = `Informe você mesmo, em uma mensagem curta: chave Pix ${chaveParaOCliente(pix)}, titular ${pix.titular}.`
   if (!telefone) return `Não foi possível enviar o Pix em mensagem separada. ${naMao}`
 
-  // A chave é sempre a mesma; o que distingue um pedido do outro é a explicação, que leva a OS e o valor
+  // A explicação leva a OS e o valor: é ela que distingue um pedido de Pix do outro
   const explicacao = mensagensDoPix(pix, pedido)[0]
   const { data: recente } = await supabase
     .from('wa_mensagens').select('id').eq('conversa_id', conversaId).eq('direcao', 'saida').eq('conteudo', explicacao)

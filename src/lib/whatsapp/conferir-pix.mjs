@@ -70,25 +70,25 @@ certo(comValor.includes('53039865406280.005802BR'), 'o valor fica entre a moeda 
 certo(codigoCopiaECola(lerConfigPix({ tipo: 'telefone', chave: '41992550123', titular: 'Ana' }), {}).includes('6006BRASIL'), 'sem cidade cadastrada, vai BRASIL')
 
 // --- Mensagens de texto --------------------------------------------------
-// O código copia e cola tem mais de cem letras e fica feio na conversa: o que se copia é sempre a chave
+// Com valor, o que se copia é o código copia e cola: o banco do cliente já abre com o valor preenchido
 const [m1, m2, ...resto] = mensagensDoPix(loja, { valor: 280, os: 713 })
 igual(resto.length, 0, 'são duas mensagens')
-igual(m2, '41992550123', 'a segunda mensagem é só a chave, curta, sem mais nada')
+igual(m2, comValor, 'a segunda mensagem é só o código, sem mais nada')
 certo(m1.includes('R$ 280,00') && m1.includes('OS 713'), 'a primeira diz o valor e a OS')
 certo(m1.includes('Daniel Carvalho Wargha Polo'), 'e o nome completo do titular, para o cliente conferir')
-certo(m1.includes('celular'), 'e que tipo de chave é')
-certo(!m1.includes('41992550123'), 'a chave não se repete na explicação')
-for (const m of [m1, m2]) certo(!m.includes('br.gov.bcb.pix'), 'nenhuma mensagem leva o código comprido')
+certo(/copia e cola/i.test(m1), 'e explica onde colar')
 
 const [s1, s2] = mensagensDoPix(loja, { valor: null, os: null })
-igual(s2, '41992550123', 'sem valor, a segunda mensagem é a mesma chave')
+igual(s2, '41992550123', 'sem valor, a segunda mensagem é só a chave')
 certo(s1.includes('celular') && s1.includes('Daniel Carvalho Wargha Polo'))
 certo(!s1.includes('R$'), 'sem valor, nenhum valor aparece')
 certo(s1 !== m1, 'a explicação com valor é diferente da sem valor: é por ela que se evita o envio repetido')
+certo(mensagensDoPix(loja, { valor: 150, os: 713 })[0] !== m1, 'e muda com o valor')
 certo(mensagensDoPix(cpf, { valor: null, os: null })[0].includes('CPF'))
 certo(mensagensDoPix(lerConfigPix({ tipo: 'aleatoria', chave: '123e4567-e12b-12d1-a456-426655440000', titular: 'Ana' }), { valor: null, os: null })[0].includes('(chave aleatória)'), 'o tipo vai entre parênteses, sem artigo')
-certo(!mensagensDoPix(loja, { valor: 0, os: 713 })[0].includes('R$'), 'valor zero é o mesmo que sem valor')
+igual(mensagensDoPix(loja, { valor: 0, os: 713 })[1], '41992550123', 'valor zero cai na chave simples')
 certo(mensagensDoPix(loja, { valor: 150, os: null })[0].includes('R$ 150,00'), 'valor sem OS')
+igual(mensagensDoPix(loja, { valor: 150, os: null })[1], codigoCopiaECola(loja, { valor: 150, os: null }), 'valor sem OS também vai no código')
 
 // --- O que cobrar de uma OS ----------------------------------------------
 igual(situacaoDaOsParaPix({ status: 'pronta', pago: false, valor_final: 280, valor_orcamento: 300, desconto: 30 }), { situacao: 'cobrar', valor: 250 })

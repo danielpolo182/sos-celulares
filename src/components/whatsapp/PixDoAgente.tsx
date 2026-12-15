@@ -41,7 +41,7 @@ export default function PixDoAgente({ pix, onChange }: { pix: ConfigPix; onChang
   return (
     <div style={{ gridColumn: '1 / -1', borderTop: '1px solid #e2e8f0', paddingTop: 14, marginTop: 4 }}>
       <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>Pix pelo agente</div>
-      <div style={ajuda}>Com a chave e o titular preenchidos, o agente envia o Pix quando o cliente pede: uma mensagem com o titular (e o valor, quando a OS tem) e outra só com a chave, fácil de copiar. Em branco, ele não fala de Pix. O agente nunca confirma pagamento: ele pede o comprovante e avisa que a loja confere.</div>
+      <div style={ajuda}>Com a chave e o titular preenchidos, o agente envia o Pix quando o cliente pede: uma mensagem com o titular e outra só com o que copiar. Com a OS localizada vai o Pix copia e cola, que já abre com o valor; sem OS, vai a chave. Em branco, ele não fala de Pix. O agente nunca confirma pagamento: ele pede o comprovante e avisa que a loja confere.</div>
       <div style={{ display: 'grid', gridTemplateColumns: '180px 1fr', gap: 12, marginTop: 10 }}>
         <div>
           <label style={rotulo}>Tipo da chave</label>

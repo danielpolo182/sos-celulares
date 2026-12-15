@@ -11,7 +11,7 @@ export type ConfigPix = {
   chave: string
   /** Nome que aparece no banco de quem paga; vai na mensagem para o cliente conferir. */
   titular: string
-  /** Só entra no código copia e cola; as mensagens não a mostram. */
+  /** Só entra no código copia e cola; sem ela vai BRASIL, e o banco não confere. */
   cidade: string
 }
 
@@ -96,8 +96,7 @@ const temValor = (valor: number | null | undefined): valor is number => typeof v
 
 /**
  * O "Pix copia e cola" da chave da loja, no padrão do Banco Central. Com valor, o banco do cliente
- * já abre com ele preenchido; sem valor, o cliente digita. Não vai nas mensagens de texto: passa de
- * cem letras e polui a conversa. Fica para um formato que o esconda (QR code, página com botão de copiar).
+ * já abre com ele preenchido; sem valor, o cliente digita.
  */
 export function codigoCopiaECola(c: ConfigPix, pedido: { valor?: number | null; os?: number | null }): string {
   const cidade = semAcentos(c.cidade).toUpperCase().slice(0, MAX_CIDADE).trim() || 'BRASIL'
@@ -118,13 +117,20 @@ export function codigoCopiaECola(c: ConfigPix, pedido: { valor?: number | null; 
 const reais = (v: number) => `R$ ${v.toFixed(2).replace('.', ',')}`
 
 /**
- * As duas mensagens de texto do Pix. A segunda traz só a chave, curta, para o cliente segurar o
- * dedo nela e copiar inteira; o valor, quando há, vai na primeira e ele digita no banco.
+ * As duas mensagens de texto do Pix. A segunda traz só o que o cliente precisa copiar (o código
+ * com o valor, ou a chave), para ele segurar o dedo nela e copiar inteira.
  */
 export function mensagensDoPix(c: ConfigPix, pedido: { valor: number | null; os: number | null }): [string, string] {
-  const cobranca = temValor(pedido.valor) ? `Pix${pedido.os ? ` da OS ${pedido.os}` : ''}: ${reais(pedido.valor)}\n` : ''
+  if (temValor(pedido.valor)) {
+    return [
+      `Pix${pedido.os ? ` da OS ${pedido.os}` : ''}: ${reais(pedido.valor)}\n` +
+      `Titular: ${c.titular}\n` +
+      'Copie a próxima mensagem inteira e cole no aplicativo do seu banco, na opção Pix Copia e Cola. O valor já vai preenchido.',
+      codigoCopiaECola(c, pedido),
+    ]
+  }
   return [
-    `${cobranca}Nossa chave Pix (${NOME_DO_TIPO[c.tipo]}) está na próxima mensagem.\n` +
+    `Nossa chave Pix (${NOME_DO_TIPO[c.tipo]}) está na próxima mensagem.\n` +
     `Titular: ${c.titular}\n` +
     'É só copiar a mensagem inteira e colar no aplicativo do seu banco.',
     chaveParaOCliente(c),
