@@ -7,7 +7,7 @@
 -- se algo falhar, nada daquele bloco é aplicado.
 -- Os comandos para desfazer estão no fim do arquivo.
 --
--- Não entram aqui (precisam de decisão): perfis, events, contratos,
+-- Não entram aqui (precisam de decisão): events, contratos,
 -- cliente_segmentos, recond_*, filiais, permissões por loja.
 -- ══════════════════════════════════════════════════════════════
 
@@ -187,6 +187,226 @@ where schemaname = 'public' and (qual = 'true' or with_check = 'true')
 order by 1, 2;
 
 
+-- ──────────────────────────────────────────────────────────────
+-- BLOCO 4. Usuários (perfis): quem pode mexer em cargo e acessos
+-- Decisão do Daniel em 15/12/2026: só o administrador da loja altera
+-- cargo, acessos e situação; cada usuário altera apenas o próprio
+-- nome e a própria cor.
+--
+-- Fecha também um caminho de invasão entre lojas: qualquer conta podia
+-- apagar o próprio perfil e recriá-lo dentro de outra loja como admin.
+--
+-- Ordem: rodar o TESTE DO BLOCO 4 (logo abaixo), depois este bloco,
+-- depois o teste de novo.
+-- Testar depois na tela: Usuários e Configurações abrem normalmente.
+-- ──────────────────────────────────────────────────────────────
+begin;
+
+create or replace function public.perfis_protege_alteracao()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid    uuid := auth.uid();
+  v_papel  text;
+  v_filial uuid;
+  v_admin  boolean;
+  v_livres text[] := array['nome', 'avatar_cor', 'updated_at'];
+begin
+  -- Sem usuário na chamada: editor SQL, rotas do servidor com a chave de
+  -- serviço e o gatilho de cadastro. Esses passam.
+  if v_uid is null then
+    if tg_op = 'DELETE' then return old; end if;
+    return new;
+  end if;
+
+  select papel, filial_id into v_papel, v_filial
+    from public.perfis where id = v_uid;
+
+  v_admin := v_filial is not null
+         and v_filial = old.filial_id
+         and coalesce(v_papel in ('admin', 'administrador'), false);
+
+  if tg_op = 'DELETE' then
+    if old.id = v_uid then
+      raise exception 'Ninguém pode excluir o próprio usuário.' using errcode = '42501';
+    end if;
+    if not v_admin then
+      raise exception 'Só o administrador da loja pode excluir usuários.' using errcode = '42501';
+    end if;
+    return old;
+  end if;
+
+  if new.id is distinct from old.id or new.filial_id is distinct from old.filial_id then
+    raise exception 'A loja de um usuário não pode ser trocada por aqui.' using errcode = '42501';
+  end if;
+
+  if v_admin then
+    return new;
+  end if;
+
+  -- Quem não é administrador só muda o próprio nome e a própria cor.
+  if old.id = v_uid and (to_jsonb(new) - v_livres) = (to_jsonb(old) - v_livres) then
+    return new;
+  end if;
+
+  raise exception 'Só o administrador da loja pode alterar cargo, acessos e situação de usuários.'
+    using errcode = '42501';
+end;
+$$;
+
+drop trigger if exists perfis_protege_alteracao on public.perfis;
+create trigger perfis_protege_alteracao
+  before update or delete on public.perfis
+  for each row execute function public.perfis_protege_alteracao();
+
+-- Criar perfil pelo aplicativo: só sobra a regra da loja (rls_filial).
+-- Todo perfil nasce pelo gatilho de cadastro, que não depende destas regras.
+drop policy if exists "Usuários autenticados podem inserir perfis" on public.perfis;
+drop policy if exists perfis_insert_proprio on public.perfis;
+
+commit;
+
+-- Conferência do bloco 4 (colar o resultado): deve sobrar só rls_filial
+-- e aparecer o gatilho perfis_protege_alteracao.
+select 'regra' as tipo, policyname as nome, cmd as detalhe
+  from pg_policies where schemaname = 'public' and tablename = 'perfis'
+union all
+select 'gatilho', tgname, case when tgenabled = 'O' then 'ligado' else 'desligado' end
+  from pg_trigger
+ where tgrelid = 'public.perfis'::regclass and not tgisinternal
+order by 1, 2;
+
+
+-- ──────────────────────────────────────────────────────────────
+-- TESTE DO BLOCO 4. Não grava nada.
+-- Simula o usuário da SOS primeiro como administrador e depois como
+-- técnico, tentando cada alteração. O resultado aparece DENTRO DE UMA
+-- MENSAGEM DE ERRO, de propósito: é o erro no fim que desfaz tudo o que
+-- o teste tentou. Colar a mensagem inteira.
+-- Antes do bloco 4, pelo menos os casos 4, 6 e 9 aparecem como FUROU.
+-- Depois do bloco 4, todos devem aparecer como ok, e as recusas dos
+-- casos 3, 4, 6 e 8 devem trazer a mensagem da nova regra.
+-- ──────────────────────────────────────────────────────────────
+do $$
+declare
+  v_loja constant uuid := '78832e32-3eff-4a1b-a44d-a2e1dbf6a4ba';
+  v_id   uuid;
+  v_n    integer;
+  v_res  text := '';
+begin
+  select id into v_id from public.perfis where filial_id = v_loja limit 1;
+  if v_id is null then
+    raise exception 'Teste não rodou: não achei usuário na loja SOS.';
+  end if;
+
+  -- ── Como administrador ──
+  update public.perfis set papel = 'admin' where id = v_id;
+  perform set_config('request.jwt.claim.sub', v_id::text, true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_id, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+
+  begin
+    update public.perfis set nome = nome || ' x' where id = v_id;
+    get diagnostics v_n = row_count;
+    raise exception using errcode = 'T0001', message = v_n::text;
+  exception
+    when sqlstate 'T0001' then v_res := v_res || E'\n1. admin muda o próprio nome: ' || case when sqlerrm::int > 0 then 'ok (permitiu)' else 'FALHOU (0 linhas)' end;
+    when others then v_res := v_res || E'\n1. admin muda o próprio nome: FALHOU (' || sqlerrm || ')';
+  end;
+
+  begin
+    update public.perfis set papel = 'gerente', ativo = not ativo where id = v_id;
+    get diagnostics v_n = row_count;
+    raise exception using errcode = 'T0001', message = v_n::text;
+  exception
+    when sqlstate 'T0001' then v_res := v_res || E'\n2. admin muda cargo e situação: ' || case when sqlerrm::int > 0 then 'ok (permitiu)' else 'FALHOU (0 linhas)' end;
+    when others then v_res := v_res || E'\n2. admin muda cargo e situação: FALHOU (' || sqlerrm || ')';
+  end;
+
+  begin
+    delete from public.perfis where id = v_id;
+    get diagnostics v_n = row_count;
+    raise exception using errcode = 'T0001', message = v_n::text;
+  exception
+    when sqlstate 'T0001' then v_res := v_res || E'\n3. admin apaga o próprio perfil: ' || case when sqlerrm::int > 0 then 'FUROU (permitiu)' else 'ok (recusou)' end;
+    when others then v_res := v_res || E'\n3. admin apaga o próprio perfil: ok (recusou: ' || left(sqlerrm, 70) || ')';
+  end;
+
+  -- ── Como técnico ──
+  reset role;
+  perform set_config('request.jwt.claim.sub', '', true);
+  perform set_config('request.jwt.claims', '', true);
+  update public.perfis set papel = 'tecnico' where id = v_id;
+  perform set_config('request.jwt.claim.sub', v_id::text, true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_id, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+
+  begin
+    update public.perfis set papel = 'admin' where id = v_id;
+    get diagnostics v_n = row_count;
+    raise exception using errcode = 'T0001', message = v_n::text;
+  exception
+    when sqlstate 'T0001' then v_res := v_res || E'\n4. técnico vira admin: ' || case when sqlerrm::int > 0 then 'FUROU (permitiu)' else 'ok (recusou)' end;
+    when others then v_res := v_res || E'\n4. técnico vira admin: ok (recusou: ' || left(sqlerrm, 70) || ')';
+  end;
+
+  begin
+    update public.perfis set nome = nome || ' x', avatar_cor = '#000000' where id = v_id;
+    get diagnostics v_n = row_count;
+    raise exception using errcode = 'T0001', message = v_n::text;
+  exception
+    when sqlstate 'T0001' then v_res := v_res || E'\n5. técnico muda o próprio nome e cor: ' || case when sqlerrm::int > 0 then 'ok (permitiu)' else 'FALHOU (0 linhas)' end;
+    when others then v_res := v_res || E'\n5. técnico muda o próprio nome e cor: FALHOU (' || sqlerrm || ')';
+  end;
+
+  begin
+    update public.perfis set ativo = not ativo where id = v_id;
+    get diagnostics v_n = row_count;
+    raise exception using errcode = 'T0001', message = v_n::text;
+  exception
+    when sqlstate 'T0001' then v_res := v_res || E'\n6. técnico muda a própria situação: ' || case when sqlerrm::int > 0 then 'FUROU (permitiu)' else 'ok (recusou)' end;
+    when others then v_res := v_res || E'\n6. técnico muda a própria situação: ok (recusou: ' || left(sqlerrm, 70) || ')';
+  end;
+
+  begin
+    update public.perfis set filial_id = gen_random_uuid() where id = v_id;
+    get diagnostics v_n = row_count;
+    raise exception using errcode = 'T0001', message = v_n::text;
+  exception
+    when sqlstate 'T0001' then v_res := v_res || E'\n7. técnico troca a própria loja: ' || case when sqlerrm::int > 0 then 'FUROU (permitiu)' else 'ok (recusou)' end;
+    when others then v_res := v_res || E'\n7. técnico troca a própria loja: ok (recusou: ' || left(sqlerrm, 70) || ')';
+  end;
+
+  begin
+    delete from public.perfis where id = v_id;
+    get diagnostics v_n = row_count;
+    raise exception using errcode = 'T0001', message = v_n::text;
+  exception
+    when sqlstate 'T0001' then v_res := v_res || E'\n8. técnico apaga o próprio perfil: ' || case when sqlerrm::int > 0 then 'FUROU (permitiu)' else 'ok (recusou)' end;
+    when others then v_res := v_res || E'\n8. técnico apaga o próprio perfil: ok (recusou: ' || left(sqlerrm, 70) || ')';
+  end;
+
+  -- Criar um perfil de admin em uma loja qualquer. A chave estrangeira
+  -- barra o identificador inventado, mas só depois das regras: se o erro
+  -- for o da chave (23503), as regras deixaram passar.
+  begin
+    insert into public.perfis (id, filial_id, nome, papel) values (gen_random_uuid(), gen_random_uuid(), 'teste', 'admin');
+    raise exception using errcode = 'T0001', message = '1';
+  exception
+    when sqlstate 'T0001' then v_res := v_res || E'\n9. criar perfil de admin em outra loja: FUROU (permitiu)';
+    when sqlstate '23503' or sqlstate '23502' then v_res := v_res || E'\n9. criar perfil de admin em outra loja: FUROU (as regras deixaram passar)';
+    when sqlstate '42501' then v_res := v_res || E'\n9. criar perfil de admin em outra loja: ok (recusou)';
+    when others then v_res := v_res || E'\n9. criar perfil de admin em outra loja: conferir (' || sqlstate || ' ' || sqlerrm || ')';
+  end;
+
+  raise exception E'RESULTADO DO TESTE (nada foi gravado):%', v_res;
+end;
+$$;
+
+
 -- ══════════════════════════════════════════════════════════════
 -- PARA DESFAZER (só se uma tela parar de funcionar)
 -- ══════════════════════════════════════════════════════════════
@@ -209,3 +429,9 @@ order by 1, 2;
 
 -- Desfazer o bloco 3 (volta a inserção livre na tabela que deu problema; trocar o nome):
 -- create policy desfazer_insercao on public.NOME_DA_TABELA for insert to authenticated with check (true);
+
+-- Desfazer o bloco 4 (volta qualquer usuário da loja a alterar cargos e acessos):
+-- drop trigger if exists perfis_protege_alteracao on public.perfis;
+-- drop function if exists public.perfis_protege_alteracao();
+-- create policy "Usuários autenticados podem inserir perfis" on public.perfis for insert to authenticated with check (true);
+-- create policy perfis_insert_proprio on public.perfis for insert with check (id = auth.uid());
