@@ -90,12 +90,16 @@ export default function ComprasPage() {
   const [fornecedorSelecionado, setFornecedorSelecionado] = useState('')
   const [observacoes, setObservacoes] = useState('')
   const [gerando, setGerando] = useState(false)
+  const [erroLista, setErroLista] = useState<string | null>(null)
 
   const carregarItens = useCallback(async (fId: string, per: number) => {
-    const { data } = await supabase.rpc('calcular_lista_compras', {
+    const { data, error } = await supabase.rpc('calcular_lista_compras', {
       p_filial_id: fId,
       p_periodo_dias: per,
     })
+    // Sem isto, uma falha no banco aparecia como "nenhum item na lista"
+    if (error) console.error('[compras] calcular_lista_compras falhou:', error)
+    setErroLista(error ? error.message : null)
     setItens((data ?? []) as ListaItem[])
   }, [supabase])
 
@@ -122,16 +126,19 @@ export default function ComprasPage() {
       const fId = perfil?.filial_id ?? null
       setFilialId(fId)
 
-      // Get periodo from configuracoes
+      // Período preferido da loja: fica em sistema_config (a mesma linha que a
+      // tela de Configurações mostra). A tabela configuracoes não tem loja.
       let per = 60
       if (fId) {
         const { data: cfg } = await supabase
-          .from('configuracoes')
+          .from('sistema_config')
           .select('valor')
           .eq('chave', 'compras_periodo_dias')
           .eq('filial_id', fId)
-          .single()
-        if (cfg?.valor) per = parseInt(cfg.valor) || 60
+          .order('created_at')
+          .limit(1)
+        const valor = cfg?.[0]?.valor
+        if (valor) per = parseInt(valor) || 60
       }
       setPeriodo(per)
 
@@ -155,21 +162,44 @@ export default function ComprasPage() {
     setPeriodo(novoPeriodo)
     if (!filialId) return
     await carregarItens(filialId, novoPeriodo)
-    // Save to configuracoes
-    await supabase.from('configuracoes').upsert(
-      { chave: 'compras_periodo_dias', valor: String(novoPeriodo), filial_id: filialId },
-      { onConflict: 'chave,filial_id' }
-    )
+    // Guarda a preferência em sistema_config. Atualiza a linha da loja se ela
+    // já existe; senão cria (o índice único da tabela é parcial, não serve
+    // para upsert).
+    const { data: existente } = await supabase
+      .from('sistema_config')
+      .select('id')
+      .eq('chave', 'compras_periodo_dias')
+      .eq('filial_id', filialId)
+      .order('created_at')
+      .limit(1)
+    const { error } = existente?.[0]
+      ? await supabase.from('sistema_config')
+          .update({ valor: String(novoPeriodo) })
+          .eq('id', existente[0].id)
+      : await supabase.from('sistema_config').insert({
+          chave: 'compras_periodo_dias',
+          valor: String(novoPeriodo),
+          categoria: 'compras',
+          descricao: 'Período padrão da lista de compras em dias',
+          escopo: 'global',
+          filial_id: filialId,
+        })
+    if (error) console.error('[compras] não foi possível guardar o período:', error)
   }
 
-  async function toggleBlacklist(produtoId: string, acao: 'adicionar' | 'remover') {
+  async function toggleBlacklist(produtoId: string, acao: 'add' | 'remove') {
     if (!filialId) return
-    await fetch('/api/compras/blacklist', {
+    const res = await fetch('/api/compras/blacklist', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ produto_id: produtoId, filial_id: filialId, acao }),
+      body: JSON.stringify({ produto_id: produtoId, acao }),
     })
-    if (filialId) await carregarItens(filialId, periodo)
+    if (!res.ok) {
+      const json = await res.json().catch(() => ({})) as { error?: string }
+      alert(`Erro: ${json.error ?? 'não foi possível alterar a blacklist'}`)
+      return
+    }
+    await carregarItens(filialId, periodo)
   }
 
   async function exportarExcel() {
@@ -381,6 +411,12 @@ export default function ComprasPage() {
           <div style={{ flex: 1, overflowY: 'auto' }}>
             {loading ? (
               <div style={{ padding: 40, textAlign: 'center', color: '#94a3b8', fontSize: 13 }}>Carregando lista...</div>
+            ) : erroLista ? (
+              <div style={{ padding: 60, textAlign: 'center' }}>
+                <div style={{ fontSize: 36, marginBottom: 12 }}>⚠️</div>
+                <p style={{ fontSize: 14, fontWeight: 500, color: '#dc2626' }}>Não foi possível calcular a lista de compras</p>
+                <p style={{ fontSize: 12, color: '#94a3b8', marginTop: 6 }}>{erroLista}</p>
+              </div>
             ) : itensFiltrados.length === 0 ? (
               <div style={{ padding: 60, textAlign: 'center' }}>
                 <div style={{ fontSize: 36, marginBottom: 12 }}>🛒</div>
@@ -449,14 +485,14 @@ export default function ComprasPage() {
                         <td style={{ padding: '10px 14px' }}>
                           {isBlacklist ? (
                             <button
-                              onClick={() => toggleBlacklist(item.produto_id, 'remover')}
+                              onClick={() => toggleBlacklist(item.produto_id, 'remove')}
                               style={{ fontSize: 11, padding: '4px 10px', border: '1px solid #bbf7d0', borderRadius: 6, background: '#ecfdf5', color: '#065f46', cursor: 'pointer', fontWeight: 500, whiteSpace: 'nowrap' }}
                             >
                               Remover da blacklist
                             </button>
                           ) : (
                             <button
-                              onClick={() => toggleBlacklist(item.produto_id, 'adicionar')}
+                              onClick={() => toggleBlacklist(item.produto_id, 'add')}
                               title="Adicionar à blacklist"
                               style={{ fontSize: 11, padding: '4px 10px', border: '1px solid #fecaca', borderRadius: 6, background: '#fff1f2', color: '#dc2626', cursor: 'pointer', whiteSpace: 'nowrap' }}
                             >

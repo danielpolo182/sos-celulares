@@ -28,10 +28,10 @@ export async function POST(request: NextRequest) {
     const { data: perfil, error: perfilError } = await supabase
       .from('perfis')
       .select('filial_id')
-      .eq('user_id', user.id)
+      .eq('id', user.id)
       .single()
 
-    if (perfilError || !perfil) {
+    if (perfilError || !perfil?.filial_id) {
       return NextResponse.json(
         { error: 'não foi possível obter filial do usuário' },
         { status: 500 }
@@ -131,10 +131,10 @@ export async function GET(request: NextRequest) {
     const { data: perfil, error: perfilError } = await supabase
       .from('perfis')
       .select('filial_id')
-      .eq('user_id', user.id)
+      .eq('id', user.id)
       .single()
 
-    if (perfilError || !perfil) {
+    if (perfilError || !perfil?.filial_id) {
       return NextResponse.json(
         { error: 'não foi possível obter filial do usuário' },
         { status: 500 }

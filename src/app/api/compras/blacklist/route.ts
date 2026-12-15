@@ -24,17 +24,32 @@ export async function POST(request: NextRequest) {
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) return NextResponse.json({ error: 'não autenticado' }, { status: 401 })
 
+    // A loja vem do perfil de quem está logado, não do corpo do pedido:
+    // a regra de acesso de compras_blacklist só aceita a loja do usuário.
+    const { data: perfil, error: perfilError } = await supabase
+      .from('perfis')
+      .select('filial_id')
+      .eq('id', user.id)
+      .single()
+
+    if (perfilError || !perfil?.filial_id) {
+      return NextResponse.json(
+        { error: 'não foi possível obter filial do usuário' },
+        { status: 500 }
+      )
+    }
+    const filial_id: string = perfil.filial_id
+
     const body = await request.json() as {
       produto_id: string
-      filial_id: string
       acao: 'add' | 'remove'
     }
 
-    const { produto_id, filial_id, acao } = body
+    const { produto_id, acao } = body
 
-    if (!produto_id || !filial_id || !acao) {
+    if (!produto_id || !acao) {
       return NextResponse.json(
-        { error: 'produto_id, filial_id e acao são obrigatórios' },
+        { error: 'produto_id e acao são obrigatórios' },
         { status: 400 }
       )
     }

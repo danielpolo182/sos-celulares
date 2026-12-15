@@ -59,7 +59,7 @@ export async function POST(
     // Check for pending items
     const { data: pedidoItens, error: errItens } = await supabase
       .from('pedido_itens')
-      .select('id, qtd_pedida, preco_custo_ref')
+      .select('id, produto_id, qtd_pedida, preco_custo_ref')
       .eq('pedido_id', pedido_id)
 
     if (errItens) {
@@ -131,6 +131,7 @@ export async function POST(
         const saldo = item.qtd_pedida - totalRecebido
         return {
           pedido_id: novoPedido.id,
+          produto_id: item.produto_id,
           qtd_sugerida: saldo,
           qtd_pedida: saldo,
           preco_custo_ref: item.preco_custo_ref,
