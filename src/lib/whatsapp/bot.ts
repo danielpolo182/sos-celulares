@@ -154,7 +154,7 @@ const FERRAMENTA_ORCAMENTO: Anthropic.Tool = {
 // Só entra na lista quando a loja cadastrou a chave Pix e o titular
 const FERRAMENTA_PIX: Anthropic.Tool = {
   name: 'enviar_pix',
-  description: 'Envia ao cliente o Pix da loja em mensagem separada, fácil de copiar. Use quando ele pedir a chave Pix ou disser que quer pagar por Pix. Com o número da OS, o valor sai do sistema e já vai preenchido; sem número, vai só a chave.',
+  description: 'Envia ao cliente o Pix da loja em mensagem separada, fácil de copiar. Use quando ele pedir a chave Pix ou disser que quer pagar por Pix. Com o número da OS, o valor do sistema vai junto na mensagem; sem número, vai só a chave.',
   input_schema: {
     type: 'object',
     properties: {

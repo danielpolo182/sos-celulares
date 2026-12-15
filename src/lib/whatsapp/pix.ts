@@ -11,9 +11,8 @@ export type ConfigPix = {
   chave: string
   /** Nome que aparece no banco de quem paga; vai na mensagem para o cliente conferir. */
   titular: string
+  /** Só entra no código copia e cola; as mensagens não a mostram. */
   cidade: string
-  /** Usa a mensagem do WhatsApp com o botão "Copiar código Pix". Liga só depois de testada. */
-  botao: boolean
 }
 
 export const TIPOS_DE_CHAVE: { id: TipoDeChavePix; rotulo: string }[] = [
@@ -24,7 +23,7 @@ export const TIPOS_DE_CHAVE: { id: TipoDeChavePix; rotulo: string }[] = [
   { id: 'aleatoria', rotulo: 'Chave aleatória' },
 ]
 
-export const PIX_PADRAO: ConfigPix = { tipo: 'telefone', chave: '', titular: '', cidade: '', botao: false }
+export const PIX_PADRAO: ConfigPix = { tipo: 'telefone', chave: '', titular: '', cidade: '' }
 
 function limparChave(tipo: TipoDeChavePix, bruto: string): string {
   const texto = bruto.trim()
@@ -47,7 +46,6 @@ export function lerConfigPix(bruto: unknown): ConfigPix {
     chave: limparChave(tipo, String(b.chave ?? '')),
     titular: String(b.titular ?? '').replace(/\s+/g, ' ').trim().slice(0, 80),
     cidade: String(b.cidade ?? '').replace(/\s+/g, ' ').trim().slice(0, 40),
-    botao: b.botao === true,
   }
 }
 
@@ -98,7 +96,8 @@ const temValor = (valor: number | null | undefined): valor is number => typeof v
 
 /**
  * O "Pix copia e cola" da chave da loja, no padrão do Banco Central. Com valor, o banco do cliente
- * já abre com ele preenchido; sem valor, o cliente digita.
+ * já abre com ele preenchido; sem valor, o cliente digita. Não vai nas mensagens de texto: passa de
+ * cem letras e polui a conversa. Fica para um formato que o esconda (QR code, página com botão de copiar).
  */
 export function codigoCopiaECola(c: ConfigPix, pedido: { valor?: number | null; os?: number | null }): string {
   const cidade = semAcentos(c.cidade).toUpperCase().slice(0, MAX_CIDADE).trim() || 'BRASIL'
@@ -119,62 +118,17 @@ export function codigoCopiaECola(c: ConfigPix, pedido: { valor?: number | null; 
 const reais = (v: number) => `R$ ${v.toFixed(2).replace('.', ',')}`
 
 /**
- * As duas mensagens de texto do Pix. A segunda traz só o que o cliente precisa copiar (o código
- * com o valor, ou a chave), para ele segurar o dedo nela e copiar inteira.
+ * As duas mensagens de texto do Pix. A segunda traz só a chave, curta, para o cliente segurar o
+ * dedo nela e copiar inteira; o valor, quando há, vai na primeira e ele digita no banco.
  */
 export function mensagensDoPix(c: ConfigPix, pedido: { valor: number | null; os: number | null }): [string, string] {
-  if (temValor(pedido.valor)) {
-    return [
-      `Pix${pedido.os ? ` da OS ${pedido.os}` : ''}: ${reais(pedido.valor)}\n` +
-      `Titular: ${c.titular}\n` +
-      'Copie a próxima mensagem inteira e cole no aplicativo do seu banco, na opção Pix Copia e Cola. O valor já vai preenchido.',
-      codigoCopiaECola(c, pedido),
-    ]
-  }
+  const cobranca = temValor(pedido.valor) ? `Pix${pedido.os ? ` da OS ${pedido.os}` : ''}: ${reais(pedido.valor)}\n` : ''
   return [
-    `Nossa chave Pix é o ${NOME_DO_TIPO[c.tipo]} da próxima mensagem.\n` +
+    `${cobranca}Nossa chave Pix (${NOME_DO_TIPO[c.tipo]}) está na próxima mensagem.\n` +
     `Titular: ${c.titular}\n` +
     'É só copiar a mensagem inteira e colar no aplicativo do seu banco.',
     chaveParaOCliente(c),
   ]
-}
-
-const TIPO_NA_META: Record<TipoDeChavePix, string> = { telefone: 'PHONE', cpf: 'CPF', cnpj: 'CNPJ', email: 'EMAIL', aleatoria: 'EVP' }
-
-/**
- * Mensagem do WhatsApp com o botão "Copiar código Pix" (pedido com pagamento por Pix, só no Brasil).
- * Precisa de valor. O formato é o da documentação da Meta; a YCloud não o documenta para o Brasil.
- */
-export function corpoComBotao(c: ConfigPix, pedido: { valor: number; os: number | null; referencia: string }) {
-  const quantia = { value: Math.round(pedido.valor * 100), offset: 100 }
-  const oQue = pedido.os ? `OS ${pedido.os}` : 'Pagamento na loja'
-  return {
-    type: 'interactive' as const,
-    interactive: {
-      type: 'order_details',
-      body: { text: `Pix${pedido.os ? ` da OS ${pedido.os}` : ''}: ${reais(pedido.valor)}\nTitular: ${c.titular}\nToque em Copiar código Pix e cole no aplicativo do seu banco.` },
-      action: {
-        name: 'review_and_pay',
-        parameters: {
-          reference_id: pedido.referencia,
-          type: 'digital-goods',
-          payment_type: 'br',
-          payment_settings: [{
-            type: 'pix_dynamic_code',
-            pix_dynamic_code: { code: codigoCopiaECola(c, pedido), merchant_name: c.titular, key: chaveNoBanco(c), key_type: TIPO_NA_META[c.tipo] },
-          }],
-          currency: 'BRL',
-          total_amount: quantia,
-          order: {
-            status: 'pending',
-            tax: { value: 0, offset: 100, description: '' },
-            items: [{ retailer_id: pedido.os ? `os-${pedido.os}` : 'servico', name: oQue, amount: quantia, quantity: 1 }],
-            subtotal: quantia,
-          },
-        },
-      },
-    },
-  }
 }
 
 type OsParaPix = { status: string; pago: boolean | null; valor_final: number | null; valor_orcamento: number | null; desconto: number | null }

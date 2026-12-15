@@ -1,6 +1,6 @@
 // src/app/api/whatsapp/agente/pix-teste/route.ts
-// Teste do Pix do agente: manda para o WhatsApp do responsável os dois formatos (texto e botão),
-// com um valor de exemplo, para o dono ver como o cliente recebe antes de ligar. Exige login.
+// Teste do Pix do agente: manda para o WhatsApp do responsável as duas mensagens, com um valor
+// de exemplo, para o dono ver como o cliente recebe antes de ligar. Exige login.
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { buscarConfigEnvio } from '@/lib/whatsapp/config'
@@ -32,25 +32,10 @@ export async function POST(req: Request) {
   const envio = await buscarConfigEnvio(supabase, filialId)
   if (!envio) return NextResponse.json({ error: 'As credenciais do WhatsApp não estão completas.' }, { status: 400 })
 
-  const pedido = { valor: VALOR_DE_EXEMPLO, os: null }
-  const resumir = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 400)
-
-  let texto: { ok: boolean; erro: string | null }
   try {
-    await enviarMensagensDoPix(envio, destino, { ...pix, botao: false }, pedido)
-    texto = { ok: true, erro: null }
+    await enviarMensagensDoPix(envio, destino, pix, { valor: VALOR_DE_EXEMPLO, os: null })
   } catch (e) {
-    texto = { ok: false, erro: resumir(e) }
+    return NextResponse.json({ error: (e instanceof Error ? e.message : String(e)).slice(0, 400) }, { status: 502 })
   }
-
-  let botao: { ok: boolean; erro: string | null }
-  try {
-    const r = await enviarMensagensDoPix(envio, destino, { ...pix, botao: true }, pedido)
-    // Recusado o botão, o envio cai no texto: aqui isso conta como falha do botão
-    botao = r.formato === 'botao' ? { ok: true, erro: null } : { ok: false, erro: resumir(r.erroDoBotao ?? 'recusado pelo provedor') }
-  } catch (e) {
-    botao = { ok: false, erro: resumir(e) }
-  }
-
-  return NextResponse.json({ final: destino.slice(-4), texto, botao })
+  return NextResponse.json({ final: destino.slice(-4) })
 }

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import {
   lerConfigPix, pixConfigurado, chaveNoBanco, chaveParaOCliente, crc16, nomeNoCodigo, codigoCopiaECola,
-  mensagensDoPix, corpoComBotao, situacaoDaOsParaPix, PIX_PADRAO,
+  mensagensDoPix, situacaoDaOsParaPix, PIX_PADRAO,
 } from './pix.ts'
 
 let casos = 0
@@ -14,10 +14,10 @@ const certo = (v, nota) => { assert.ok(v, nota); casos++ }
 igual(lerConfigPix(null), PIX_PADRAO, 'sem cadastro: Pix desligado')
 igual(pixConfigurado(PIX_PADRAO), false)
 
-const loja = lerConfigPix({ tipo: 'telefone', chave: '(41) 99255-0123', titular: '  Daniel Carvalho   Wargha Polo ', cidade: 'Colombo', botao: true })
+const loja = lerConfigPix({ tipo: 'telefone', chave: '(41) 99255-0123', titular: '  Daniel Carvalho   Wargha Polo ', cidade: 'Colombo' })
 igual(loja.chave, '41992550123', 'telefone fica só com DDD e número')
 igual(loja.titular, 'Daniel Carvalho Wargha Polo')
-igual(loja.botao, true)
+igual('botao' in loja, false, 'o botão de pagamento do WhatsApp saiu: o provedor não aceita Pix nele')
 igual(pixConfigurado(loja), true)
 igual(lerConfigPix({ tipo: 'telefone', chave: '+55 41 99255-0123', titular: 'Ana' }).chave, '41992550123', 'DDI digitado sai')
 igual(lerConfigPix({ tipo: 'telefone', chave: '99255-0123', titular: 'Ana' }).chave, '', 'telefone sem DDD não serve de chave')
@@ -30,7 +30,6 @@ igual(lerConfigPix({ tipo: 'aleatoria', chave: '123E4567-E12B-12D1-A456-42665544
 igual(lerConfigPix({ tipo: 'aleatoria', chave: 'abc', titular: 'Ana' }).chave, '')
 igual(lerConfigPix({ tipo: 'inventado', chave: '41992550123', titular: 'Ana' }).tipo, 'telefone', 'tipo desconhecido vira telefone')
 igual(pixConfigurado(lerConfigPix({ tipo: 'telefone', chave: '41992550123', titular: '' })), false, 'sem titular o agente não envia Pix')
-igual(lerConfigPix({ tipo: 'telefone', chave: '41992550123', titular: 'Ana', botao: 'sim' }).botao, false, 'botão só liga com true de verdade')
 
 // --- Como a chave aparece ------------------------------------------------
 igual(chaveNoBanco(loja), '+5541992550123', 'no código, telefone vai com +55')
@@ -71,44 +70,25 @@ certo(comValor.includes('53039865406280.005802BR'), 'o valor fica entre a moeda 
 certo(codigoCopiaECola(lerConfigPix({ tipo: 'telefone', chave: '41992550123', titular: 'Ana' }), {}).includes('6006BRASIL'), 'sem cidade cadastrada, vai BRASIL')
 
 // --- Mensagens de texto --------------------------------------------------
+// O código copia e cola tem mais de cem letras e fica feio na conversa: o que se copia é sempre a chave
 const [m1, m2, ...resto] = mensagensDoPix(loja, { valor: 280, os: 713 })
 igual(resto.length, 0, 'são duas mensagens')
-igual(m2, comValor, 'a segunda mensagem é só o código, sem mais nada')
+igual(m2, '41992550123', 'a segunda mensagem é só a chave, curta, sem mais nada')
 certo(m1.includes('R$ 280,00') && m1.includes('OS 713'), 'a primeira diz o valor e a OS')
 certo(m1.includes('Daniel Carvalho Wargha Polo'), 'e o nome completo do titular, para o cliente conferir')
-certo(/copia e cola/i.test(m1), 'e explica onde colar')
+certo(m1.includes('celular'), 'e que tipo de chave é')
+certo(!m1.includes('41992550123'), 'a chave não se repete na explicação')
+for (const m of [m1, m2]) certo(!m.includes('br.gov.bcb.pix'), 'nenhuma mensagem leva o código comprido')
 
 const [s1, s2] = mensagensDoPix(loja, { valor: null, os: null })
-igual(s2, '41992550123', 'sem valor, a segunda mensagem é só a chave')
+igual(s2, '41992550123', 'sem valor, a segunda mensagem é a mesma chave')
 certo(s1.includes('celular') && s1.includes('Daniel Carvalho Wargha Polo'))
 certo(!s1.includes('R$'), 'sem valor, nenhum valor aparece')
+certo(s1 !== m1, 'a explicação com valor é diferente da sem valor: é por ela que se evita o envio repetido')
 certo(mensagensDoPix(cpf, { valor: null, os: null })[0].includes('CPF'))
-igual(mensagensDoPix(loja, { valor: 0, os: 713 })[1], '41992550123', 'valor zero cai na chave simples')
+certo(mensagensDoPix(lerConfigPix({ tipo: 'aleatoria', chave: '123e4567-e12b-12d1-a456-426655440000', titular: 'Ana' }), { valor: null, os: null })[0].includes('(chave aleatória)'), 'o tipo vai entre parênteses, sem artigo')
+certo(!mensagensDoPix(loja, { valor: 0, os: 713 })[0].includes('R$'), 'valor zero é o mesmo que sem valor')
 certo(mensagensDoPix(loja, { valor: 150, os: null })[0].includes('R$ 150,00'), 'valor sem OS')
-
-// --- Mensagem com botão do WhatsApp --------------------------------------
-const botao = corpoComBotao(loja, { valor: 280.5, os: 713, referencia: 'os713-abc' })
-igual(botao.type, 'interactive')
-igual(botao.interactive.type, 'order_details')
-igual(botao.interactive.action.name, 'review_and_pay')
-const p = botao.interactive.action.parameters
-igual(p.reference_id, 'os713-abc')
-igual(p.currency, 'BRL')
-igual(p.payment_type, 'br')
-igual(p.total_amount, { value: 28050, offset: 100 }, 'valor em centavos')
-igual(p.payment_settings.length, 1)
-igual(p.payment_settings[0].type, 'pix_dynamic_code')
-igual(p.payment_settings[0].pix_dynamic_code, {
-  code: codigoCopiaECola(loja, { valor: 280.5, os: 713 }),
-  merchant_name: 'Daniel Carvalho Wargha Polo',
-  key: '+5541992550123',
-  key_type: 'PHONE',
-})
-igual(p.order.items[0].amount, { value: 28050, offset: 100 })
-igual(p.order.subtotal, { value: 28050, offset: 100 })
-certo(botao.interactive.body.text.includes('OS 713') && botao.interactive.body.text.includes('Daniel Carvalho Wargha Polo'))
-igual(corpoComBotao(cpf, { valor: 10, os: null, referencia: 'x' }).interactive.action.parameters.payment_settings[0].pix_dynamic_code.key_type, 'CPF')
-igual(corpoComBotao(lerConfigPix({ tipo: 'aleatoria', chave: '123e4567-e12b-12d1-a456-426655440000', titular: 'Ana' }), { valor: 10, os: null, referencia: 'x' }).interactive.action.parameters.payment_settings[0].pix_dynamic_code.key_type, 'EVP')
 
 // --- O que cobrar de uma OS ----------------------------------------------
 igual(situacaoDaOsParaPix({ status: 'pronta', pago: false, valor_final: 280, valor_orcamento: 300, desconto: 30 }), { situacao: 'cobrar', valor: 250 })

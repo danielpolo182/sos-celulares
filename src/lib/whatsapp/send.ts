@@ -76,7 +76,6 @@ type CorpoMensagem =
   | { type: 'video'; video: { link: string; caption?: string } }
   | { type: 'image'; image: { link: string; caption?: string } }
   | { type: 'document'; document: { link: string; caption?: string; filename?: string } }
-  | { type: 'interactive'; interactive: unknown }
 
 /**
  * A YCloud registra o número da loja de um jeito só (em geral sem o nono
@@ -162,14 +161,6 @@ export async function sendTemplateIds(
     { type: 'template', template: { name: templateName, language: { code: languageCode }, components } },
     'sendTemplate'
   )
-}
-
-/**
- * Mensagem interativa (botões, pedido com Pix). Como texto livre, só passa dentro da janela de 24h.
- * O provedor pode recusar um formato que não conhece: quem chama trata o erro e tem outro caminho.
- */
-export async function sendInteractive(config: WaConfig, to: string, interactive: unknown): Promise<string | null> {
-  return (await enviar(config, to, { type: 'interactive', interactive }, 'sendInteractive'))[0] ?? null
 }
 
 export type TipoMidia = 'video' | 'image' | 'document'

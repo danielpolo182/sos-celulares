@@ -1,47 +1,30 @@
 // src/lib/whatsapp/pixEnvio.ts
 // Envio do Pix pelo agente: decide o que cobrar, manda as mensagens e grava na conversa.
 import { SupabaseClient } from '@supabase/supabase-js'
-import { WaConfig, sendInteractive, sendMessage } from './send'
-import { ConfigPix, chaveParaOCliente, corpoComBotao, mensagensDoPix, situacaoDaOsParaPix } from './pix'
+import { WaConfig, sendMessage } from './send'
+import { ConfigPix, chaveParaOCliente, mensagensDoPix, situacaoDaOsParaPix } from './pix'
 
 export type PedidoDePix = { valor: number | null; os: number | null }
 
 // Um segundo pedido de Pix logo depois do primeiro é a IA repetindo a ferramenta, não o cliente pedindo de novo
 const INTERVALO_SEM_REPETIR_MS = 2 * 60_000
 
-/**
- * Manda o Pix e devolve como saiu. Com o botão ligado e valor conhecido, tenta a mensagem com
- * "Copiar código Pix"; se o provedor recusar, cai nas duas mensagens de texto. Lança se nem o texto sair.
- */
+/** Manda as duas mensagens do Pix, uma de cada vez para chegarem na ordem. Lança se o envio falhar. */
 export async function enviarMensagensDoPix(
   envio: WaConfig,
   telefone: string,
   pix: ConfigPix,
   pedido: PedidoDePix,
   gravar: (conteudo: string, waMessageId: string | null) => Promise<void> = async () => {},
-): Promise<{ formato: 'botao' | 'texto'; erroDoBotao: string | null }> {
-  let erroDoBotao: string | null = null
-  if (pix.botao && pedido.valor && pedido.valor > 0) {
-    const corpo = corpoComBotao(pix, { valor: pedido.valor, os: pedido.os, referencia: `${pedido.os ? `os${pedido.os}` : 'pix'}-${Date.now().toString(36)}` })
-    try {
-      const id = await sendInteractive(envio, telefone, corpo.interactive)
-      await gravar(`${corpo.interactive.body.text}\n(mensagem com o botão "Copiar código Pix")`, id)
-      return { formato: 'botao', erroDoBotao: null }
-    } catch (e) {
-      erroDoBotao = e instanceof Error ? e.message : String(e)
-      console.warn('[WA pix] botão recusado, enviando por texto:', erroDoBotao.slice(0, 300))
-    }
-  }
-  // Uma de cada vez, para chegarem na ordem
+): Promise<void> {
   for (const texto of mensagensDoPix(pix, pedido)) {
     const id = await sendMessage(envio, telefone, texto)
     await gravar(texto, id)
   }
-  return { formato: 'texto', erroDoBotao }
 }
 
 const reais = (v: number) => `R$ ${v.toFixed(2).replace('.', ',')}`
-const DEPOIS = 'Agora escreva só uma frase curta pedindo que ele mande o comprovante quando pagar. Não repita a chave, o código nem o valor, e não diga que o pagamento está confirmado.'
+const DEPOIS = 'Agora escreva só uma frase curta pedindo que ele mande o comprovante quando pagar. Não repita a chave nem o valor, e não diga que o pagamento está confirmado.'
 
 /** Ferramenta enviar_pix do agente. O valor vem da OS no sistema; a IA só informa o número dela. */
 export async function enviarPix(args: {
@@ -75,7 +58,7 @@ export async function enviarPix(args: {
   }
 
   const oQueFoi = pedido.valor
-    ? `o Pix de ${reais(pedido.valor)} da OS ${pedido.os}, com o valor já preenchido`
+    ? `a chave Pix e o valor de ${reais(pedido.valor)} da OS ${pedido.os}`
     : 'a chave Pix da loja, sem valor'
   if (args.simulado) return `Pix enviado ao cliente em mensagem separada (${oQueFoi}; titular ${pix.titular}).${observacao} ${DEPOIS}`
 
@@ -84,9 +67,10 @@ export async function enviarPix(args: {
   const naMao = `Informe você mesmo, em uma mensagem curta: chave Pix ${chaveParaOCliente(pix)}, titular ${pix.titular}.`
   if (!telefone) return `Não foi possível enviar o Pix em mensagem separada. ${naMao}`
 
-  const copiavel = mensagensDoPix(pix, pedido)[1]
+  // A chave é sempre a mesma; o que distingue um pedido do outro é a explicação, que leva a OS e o valor
+  const explicacao = mensagensDoPix(pix, pedido)[0]
   const { data: recente } = await supabase
-    .from('wa_mensagens').select('id').eq('conversa_id', conversaId).eq('direcao', 'saida').eq('conteudo', copiavel)
+    .from('wa_mensagens').select('id').eq('conversa_id', conversaId).eq('direcao', 'saida').eq('conteudo', explicacao)
     .gte('criado_em', new Date(Date.now() - INTERVALO_SEM_REPETIR_MS).toISOString()).limit(1)
   if (recente?.length) return `Este Pix acabou de ser enviado ao cliente. Não envie de novo.${observacao} ${DEPOIS}`
 
