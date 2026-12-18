@@ -8,7 +8,8 @@ import { ConfigBot, carregarConfigBot } from './botRegras'
 import { lerConfigDaLoja } from './lojaConfig'
 import { montarOrcamento, orcamentoParaOAgente } from './orcamento'
 import { ConfigPrecos } from './precoRegras'
-import { abrirConsulta, avisarGarantia, buscarConhecimento } from './consultas'
+import { abrirConsulta, avisarGarantia, buscarConhecimento, carregarMemorias } from './consultas'
+import { secaoDeMemorias } from './comandos'
 import { enviarMaterial, listarMateriais } from './materiais'
 import { consultarTabelaDePrecos } from './precos'
 import { WA_MEDIA_BUCKET } from './media'
@@ -453,12 +454,15 @@ export async function processBot(
   simulacao?: Simulacao
 ): Promise<{ resposta: string; escalou: boolean; calar: boolean; ferramentas: string[] }> {
   const ferramentas: string[] = []
-  const [{ data: waConfig }, loja, materiais, configBot] = await Promise.all([
+  const [{ data: waConfig }, loja, materiais, configBot, memorias] = await Promise.all([
     supabase.from('wa_config').select('bot_prompt').eq('filial_id', filialId).maybeSingle(),
     dadosDaLoja(supabase, filialId),
     listarMateriais(supabase, filialId),
     carregarConfigBot(supabase, filialId),
+    carregarMemorias(supabase, filialId),
   ])
+  // O que o responsável mandou guardar para sempre (.memoria): vai inteiro no prompt, para o agente não perguntar de novo
+  const secaoMemorias = secaoDeMemorias(memorias)
   const nome = configBot?.nome ?? ''
   // Também vem depois do prompt da loja: o que o responsável cadastrou aqui dispensa consulta
   const secaoInformacoes = !configBot?.informacoes ? '' : `Informações que o responsável cadastrou (você pode passar ao cliente sem consultar ninguém; sobre estes assuntos, elas valem mais que qualquer instrução acima que mande consultar o responsável):
@@ -503,7 +507,7 @@ ${loja}
 
 ${contextoDeDataParaOAgente()}
 
-${secaoNome}${secaoInformacoes}Horário e feriados:
+${secaoNome}${secaoInformacoes}${secaoMemorias}Horário e feriados:
 - Use o horário de atendimento informado acima. Em feriados a loja normalmente fecha.
 - A conversa pode ter mensagens de dias anteriores (as do cliente vêm marcadas com a data). O que foi dito nelas sobre "hoje", feriado ou loja aberta ou fechada valia para aquele dia. Para hoje vale a data informada acima.
 - Se alguma mensagem anterior da conversa citar outro horário de atendimento, ela está desatualizada: o horário certo é o informado acima. Não "corrija" o cliente com base em mensagem antiga.
@@ -684,9 +688,11 @@ export async function interpretarMensagemDoResponsavel(args: {
   texto: string
   /** Posição, na lista de pendentes, da consulta que ele citou; null se não citou. */
   citada: number | null
+  /** Número fixo de cada consulta pendente, na mesma ordem; sem ele vale a posição na lista. */
+  rotulos?: number[]
 }): Promise<Interpretacao | null> {
   try {
-    const pedido = pedidoDeInterpretacao(args.pendentes, args.texto, args.citada)
+    const pedido = pedidoDeInterpretacao(args.pendentes, args.texto, args.citada, args.rotulos)
     const response = await getClient().messages.create({
       model: modeloDe(args.configBot),
       max_tokens: MAX_TOKENS,
@@ -694,7 +700,7 @@ export async function interpretarMensagemDoResponsavel(args: {
       messages: [{ role: 'user', content: pedido.usuario }],
     }, { timeout: ESPERA_DA_INTERPRETACAO_MS, maxRetries: 0 })
     if (response.stop_reason === 'refusal') return null
-    return lerInterpretacao(textoDa(response), args.pendentes.length)
+    return lerInterpretacao(textoDa(response), args.pendentes.length, args.rotulos)
   } catch (e) {
     console.error('[WA bot] interpretar mensagem do responsável', e instanceof Error ? e.message : e)
     return null

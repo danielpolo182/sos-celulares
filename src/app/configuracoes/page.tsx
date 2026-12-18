@@ -1704,7 +1704,7 @@ export default function ConfiguracoesPage() {
                           <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{m.resposta}</div>
                           <div style={{ fontSize: 11, color: '#94a3b8' }}>
                             {new Date(m.criado_em).toLocaleDateString('pt-BR')}
-                            {m.valido_ate ? ` · ${vencida ? 'venceu' : 'vale até'} ${new Date(m.valido_ate).toLocaleDateString('pt-BR')}` : ''}
+                            {m.valido_ate ? ` · ${vencida ? 'venceu' : 'vale até'} ${new Date(m.valido_ate).toLocaleDateString('pt-BR')}` : ' · permanente (guardada com .memoria)'}
                           </div>
                         </div>
                         <button onClick={() => esquecerResposta(m.id)} title="O agente deixa de usar esta resposta e volta a perguntar" style={{ flexShrink: 0, padding: '3px 8px', background: 'none', color: '#dc2626', border: '1px solid #fecaca', borderRadius: 4, fontSize: 11, cursor: 'pointer' }}>Esquecer</button>

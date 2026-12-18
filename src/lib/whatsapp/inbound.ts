@@ -132,6 +132,8 @@ export async function processarMensagem(
 ): Promise<void> {
   const norm = normalizar(msg)
   if (!norm) return
+  // Hora em que a mensagem chegou: diz qual foi a última mensagem do agente que o responsável leu antes de escrever
+  const recebidaEm = new Date()
 
   const { supabase } = ctx
   const telefone = soDigitos(msg.from)
@@ -222,11 +224,12 @@ export async function processarMensagem(
       if (!ctx.botAtivo) return
       if (!ctx.envio) { await rastro('não respondeu: o envio de mensagens não está configurado (chave ou número da YCloud)', true); return }
 
-      // Mensagem do responsável com consulta pendente: vira resposta ao cliente, fecha a consulta que ele
-      // já resolveu por fora ou recebe a lista de pendentes. Não segue como atendimento.
+      // Mensagem do responsável: comando (.pendencias, .consulta7 ...) ou, com consulta pendente, resposta
+      // ao cliente, aviso de que já resolveu por fora ou a lista de pendentes. Não segue como atendimento.
       if ((norm.tipo === 'texto' || audioTranscrito) && await tratarRespostaDoResponsavel({
         supabase, filialId: ctx.filialId, envio: ctx.envio, remetente: telefone, texto, citada: msg.context?.id ?? null,
-      })) { await rastro('mensagem do responsável tratada como assunto de consulta do agente'); return }
+        recebidaEm, rastro: mensagem => rastro(mensagem),
+      })) return
 
       // Quem escreve em várias mensagens seguidas recebe uma resposta só, dada à última delas
       const ehAMaisRecente = async () => {
