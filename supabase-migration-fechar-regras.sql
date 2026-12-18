@@ -7,8 +7,8 @@
 -- se algo falhar, nada daquele bloco é aplicado.
 -- Os comandos para desfazer estão no fim do arquivo.
 --
--- Ainda faltam (bloco 5, depois do levantamento que está antes do rodapé):
--- events, contratos, cliente_segmentos, permissoes_cargo, recond_*, filiais.
+-- Blocos 5A e 5B (18/12/2026): events, recond_*, filiais, empresas, contratos,
+-- permissoes_cargo e sobras. Ainda faltam: campanhas e cliente_segmento_membros.
 -- ══════════════════════════════════════════════════════════════
 
 
@@ -452,6 +452,234 @@ select '5 ligacao', k.conrelid::regclass::text, k.conname::text, pg_get_constrai
 order by 1, 2, 3;
 
 
+-- ──────────────────────────────────────────────────────────────
+-- BLOCO 5A. Eventos por loja, recondicionamento por loja e sobras abertas
+-- (levantamento colado em 18/12/2026)
+--
+-- O que muda:
+--   events            cada evento ganha a loja; cada loja lê e grava só os seus.
+--                     Os antigos recebem a loja pela OS, pela venda ou pelo cliente
+--                     ligado a eles; os que não têm ligação nenhuma ficam guardados
+--                     sem loja (não aparecem em nenhum relatório).
+--   recond_*          recondicionamento por loja. O único aparelho que existe
+--                     (Galaxy A23 em triagem, de 18/09) fica com a SOS: naqueles dias
+--                     só a SOS abriu ordens de serviço.
+--   filiais           ninguém mais cria loja direto pela API; o cadastro de conta
+--                     continua criando (ele roda como dono do banco).
+--   empresas          a ficha da empresa (dados da SOS) deixa de ser lida por
+--                     qualquer login. Nenhuma tela usa essa tabela.
+--   audit_logs        fechada: está vazia e nenhuma tela usa.
+--   tac_base          continua lida por todos (tabela de modelos); ninguém mais grava
+--                     direto pela API. Nenhuma tela grava nela.
+--   produto_precos    passa a valer pela loja do produto.
+--   configuracoes,
+--   cliente_segmentos só leitura: são dados comuns a todas as lojas.
+--   produto_entradas  ganha a ligação com produtos que faltava (aba Entradas do Estoque).
+--
+-- Testar depois: Relatórios > Logs; abrir e mudar o status de uma OS;
+-- Recondicionamento; CRM (segmentos aparecem); Estoque > aba Entradas.
+-- ──────────────────────────────────────────────────────────────
+begin;
+
+-- events
+alter table public.events add column if not exists filial_id uuid;
+
+update public.events e
+   set filial_id = o.filial_id
+  from public.ordens_servico o
+ where e.filial_id is null and e.entity = 'os' and o.id = e.entity_id;
+
+update public.events e
+   set filial_id = v.filial_id
+  from public.vendas v
+ where e.filial_id is null and e.entity = 'venda' and v.id = e.entity_id;
+
+-- Eventos antigos sem ligação com a OS: vale a loja do cliente citado neles.
+update public.events e
+   set filial_id = c.filial_id
+  from public.clientes c
+ where e.filial_id is null and c.id::text = e.payload->>'clienteId';
+
+-- As telas não enviam a loja: o banco passa a preencher.
+alter table public.events alter column filial_id set default public.get_filial_id();
+create index if not exists idx_events_filial_data on public.events (filial_id, created_at desc);
+
+drop policy if exists "Usuários autenticados podem inserir events" on public.events;
+drop policy if exists rls_auth on public.events;
+drop policy if exists rls_filial_leitura on public.events;
+drop policy if exists rls_filial_insercao on public.events;
+create policy rls_filial_leitura on public.events
+  for select using (filial_id = public.get_filial_id());
+create policy rls_filial_insercao on public.events
+  for insert with check (filial_id = public.get_filial_id());
+
+-- recondicionamento
+alter table public.recond_aparelhos add column if not exists filial_id uuid;
+update public.recond_aparelhos set filial_id = '78832e32-3eff-4a1b-a44d-a2e1dbf6a4ba' where filial_id is null;
+alter table public.recond_aparelhos alter column filial_id set default public.get_filial_id();
+
+drop policy if exists auth_full_access on public.recond_aparelhos;
+drop policy if exists rls_filial on public.recond_aparelhos;
+create policy rls_filial on public.recond_aparelhos
+  using (filial_id = public.get_filial_id())
+  with check (filial_id = public.get_filial_id());
+
+drop policy if exists auth_full_access on public.recond_passos;
+drop policy if exists rls_aparelho on public.recond_passos;
+create policy rls_aparelho on public.recond_passos
+  using (aparelho_id in (select id from public.recond_aparelhos where filial_id = public.get_filial_id()))
+  with check (aparelho_id in (select id from public.recond_aparelhos where filial_id = public.get_filial_id()));
+
+drop policy if exists auth_full_access on public.recond_pecas;
+drop policy if exists rls_aparelho on public.recond_pecas;
+create policy rls_aparelho on public.recond_pecas
+  using (aparelho_id in (select id from public.recond_aparelhos where filial_id = public.get_filial_id()))
+  with check (aparelho_id in (select id from public.recond_aparelhos where filial_id = public.get_filial_id()));
+
+-- filiais, empresas, audit_logs
+drop policy if exists filial_insert on public.filiais;
+drop policy if exists rls_auth on public.empresas;
+drop policy if exists "Usuários autenticados podem inserir audit_logs" on public.audit_logs;
+drop policy if exists rls_auth on public.audit_logs;
+
+drop policy if exists "Usuários autenticados podem inserir tac_base" on public.tac_base;
+
+-- produto_precos: pela loja do produto
+drop policy if exists auth_precos_ins on public.produto_precos;
+drop policy if exists rls_auth on public.produto_precos;
+drop policy if exists rls_produto on public.produto_precos;
+create policy rls_produto on public.produto_precos
+  using (produto_id in (select id from public.produtos where filial_id = public.get_filial_id()))
+  with check (produto_id in (select id from public.produtos where filial_id = public.get_filial_id()));
+
+-- dados comuns a todas as lojas: só leitura
+drop policy if exists so_logados on public.configuracoes;
+drop policy if exists leitura on public.configuracoes;
+create policy leitura on public.configuracoes
+  for select to authenticated using (true);
+
+drop policy if exists rls_auth on public.cliente_segmentos;
+drop policy if exists leitura on public.cliente_segmentos;
+create policy leitura on public.cliente_segmentos
+  for select to authenticated using (true);
+
+-- Estoque > aba Entradas: a tela pede o nome do produto junto da entrada, e para isso
+-- o banco precisa saber que produto_entradas.produto_id aponta para produtos.
+do $$
+begin
+  if not exists (select 1 from pg_constraint
+                  where conrelid = 'public.produto_entradas'::regclass
+                    and conname = 'produto_entradas_produto_id_fkey') then
+    alter table public.produto_entradas
+      add constraint produto_entradas_produto_id_fkey
+      foreign key (produto_id) references public.produtos (id);
+  end if;
+end $$;
+
+commit;
+
+notify pgrst, 'reload schema';
+
+-- Conferência do bloco 5A (colar o resultado).
+select '1 eventos por loja' as tipo, coalesce(left(e.filial_id::text, 8), 'sem loja') as tabela,
+       count(*)::text as nome, '' as detalhe
+  from public.events e group by 2
+union all
+select '2 recondicionamento', coalesce(left(a.filial_id::text, 8), 'sem loja'), count(*)::text, ''
+  from public.recond_aparelhos a group by 2
+union all
+select '3 regra', p.tablename::text, p.policyname::text,
+       p.cmd || ' | ' || array_to_string(p.roles, ',') || ' | usando: ' || coalesce(p.qual, '-') || ' | conferindo: ' || coalesce(p.with_check, '-')
+  from pg_policies p
+ where p.schemaname = 'public'
+   and p.tablename in ('events', 'recond_aparelhos', 'recond_passos', 'recond_pecas', 'filiais', 'empresas',
+                       'audit_logs', 'tac_base', 'produto_precos', 'configuracoes', 'cliente_segmentos',
+                       'campanhas', 'cliente_segmento_membros', 'contratos', 'permissoes_cargo')
+union all
+select '4 ligacao', k.conrelid::regclass::text, k.conname::text, pg_get_constraintdef(k.oid)
+  from pg_constraint k
+ where k.conrelid in ('public.produto_entradas'::regclass, 'public.contratos'::regclass, 'public.permissoes_cargo'::regclass)
+   and k.contype in ('f', 'u', 'p')
+union all
+select '5 indice', i.tablename::text, i.indexname::text, i.indexdef
+  from pg_indexes i
+ where i.schemaname = 'public' and i.tablename in ('contratos', 'permissoes_cargo')
+order by 1, 2, 3;
+
+
+-- ──────────────────────────────────────────────────────────────
+-- BLOCO 5B. Contratos e permissões por cargo: um conjunto por loja
+-- Rodar depois do 5A.
+--
+-- Hoje existe um contrato só e duas permissões, valendo para as 23 lojas:
+-- qualquer loja que editasse mudava para todas. Cada loja recebe a sua cópia
+-- (nada some para ninguém) e passa a ver e editar só a dela. Os originais
+-- ficam com a SOS.
+--
+-- Testar depois: Contratos (lista e edição); abrir uma OS e conferir que o
+-- termo continua saindo na impressão; Configurações > Permissões.
+-- ──────────────────────────────────────────────────────────────
+begin;
+
+-- contratos
+alter table public.contratos add column if not exists filial_id uuid;
+
+insert into public.contratos
+  (filial_id, empresa_id, tipo, titulo, conteudo, ativo, imprimir_na_os,
+   requer_assinatura_cliente, requer_assinatura_gestor, permite_assinatura_digital, created_at, updated_at)
+select f.id, c.empresa_id, c.tipo, c.titulo, c.conteudo, c.ativo, c.imprimir_na_os,
+       c.requer_assinatura_cliente, c.requer_assinatura_gestor, c.permite_assinatura_digital, c.created_at, c.updated_at
+  from public.contratos c
+ cross join public.filiais f
+ where c.filial_id is null and f.id <> '78832e32-3eff-4a1b-a44d-a2e1dbf6a4ba';
+
+update public.contratos set filial_id = '78832e32-3eff-4a1b-a44d-a2e1dbf6a4ba' where filial_id is null;
+alter table public.contratos alter column filial_id set default public.get_filial_id();
+
+drop policy if exists rls_auth on public.contratos;
+drop policy if exists rls_filial on public.contratos;
+create policy rls_filial on public.contratos
+  using (filial_id = public.get_filial_id())
+  with check (filial_id = public.get_filial_id());
+
+-- permissoes_cargo
+alter table public.permissoes_cargo add column if not exists filial_id uuid;
+
+insert into public.permissoes_cargo (filial_id, empresa_id, cargo, modulo, permitido)
+select f.id, pc.empresa_id, pc.cargo, pc.modulo, pc.permitido
+  from public.permissoes_cargo pc
+ cross join public.filiais f
+ where pc.filial_id is null and f.id <> '78832e32-3eff-4a1b-a44d-a2e1dbf6a4ba';
+
+update public.permissoes_cargo set filial_id = '78832e32-3eff-4a1b-a44d-a2e1dbf6a4ba' where filial_id is null;
+alter table public.permissoes_cargo alter column filial_id set default public.get_filial_id();
+
+drop policy if exists so_logados on public.permissoes_cargo;
+drop policy if exists rls_filial on public.permissoes_cargo;
+create policy rls_filial on public.permissoes_cargo
+  using (filial_id = public.get_filial_id())
+  with check (filial_id = public.get_filial_id());
+
+commit;
+
+notify pgrst, 'reload schema';
+
+-- Conferência do bloco 5B (colar o resultado): 23 lojas com 1 contrato e 2 permissões cada.
+select '1 contratos' as tipo, count(distinct filial_id)::text || ' lojas' as tabela,
+       count(*)::text || ' linhas' as nome, count(*) filter (where filial_id is null)::text || ' sem loja' as detalhe
+  from public.contratos
+union all
+select '2 permissoes', count(distinct filial_id)::text || ' lojas', count(*)::text || ' linhas',
+       count(*) filter (where filial_id is null)::text || ' sem loja'
+  from public.permissoes_cargo
+union all
+select '3 regra', p.tablename::text, p.policyname::text,
+       p.cmd || ' | usando: ' || coalesce(p.qual, '-') || ' | conferindo: ' || coalesce(p.with_check, '-')
+  from pg_policies p
+ where p.schemaname = 'public' and p.tablename in ('contratos', 'permissoes_cargo')
+order by 1, 2, 3;
+
+
 -- ══════════════════════════════════════════════════════════════
 -- PARA DESFAZER (só se uma tela parar de funcionar)
 -- ══════════════════════════════════════════════════════════════
@@ -480,3 +708,34 @@ order by 1, 2, 3;
 -- drop function if exists public.perfis_protege_alteracao();
 -- create policy "Usuários autenticados podem inserir perfis" on public.perfis for insert to authenticated with check (true);
 -- create policy perfis_insert_proprio on public.perfis for insert with check (id = auth.uid());
+
+-- Desfazer o bloco 5A, parte por parte (só a que deu problema):
+-- events (volta "qualquer logado lê e grava"):
+--   drop policy rls_filial_leitura on public.events; drop policy rls_filial_insercao on public.events;
+--   create policy rls_auth on public.events for select using (auth.uid() is not null);
+--   create policy "Usuários autenticados podem inserir events" on public.events for insert to authenticated with check (true);
+-- recondicionamento:
+--   drop policy rls_filial on public.recond_aparelhos; drop policy rls_aparelho on public.recond_passos; drop policy rls_aparelho on public.recond_pecas;
+--   create policy auth_full_access on public.recond_aparelhos for all to authenticated using (true) with check (true);
+--   create policy auth_full_access on public.recond_passos for all to authenticated using (true) with check (true);
+--   create policy auth_full_access on public.recond_pecas for all to authenticated using (true) with check (true);
+-- filiais / empresas / audit_logs:
+--   create policy filial_insert on public.filiais for insert with check (true);
+--   create policy rls_auth on public.empresas for select using (auth.uid() is not null);
+--   create policy rls_auth on public.audit_logs for select using (auth.uid() is not null);
+--   create policy "Usuários autenticados podem inserir audit_logs" on public.audit_logs for insert to authenticated with check (true);
+-- tac_base:
+--   create policy "Usuários autenticados podem inserir tac_base" on public.tac_base for insert to authenticated with check (true);
+-- produto_precos:
+--   drop policy rls_produto on public.produto_precos;
+--   create policy rls_auth on public.produto_precos for select using (auth.uid() is not null);
+--   create policy auth_precos_ins on public.produto_precos for insert to authenticated with check (true);
+-- configuracoes / cliente_segmentos:
+--   drop policy leitura on public.configuracoes; create policy so_logados on public.configuracoes for all to authenticated using (true) with check (true);
+--   drop policy leitura on public.cliente_segmentos; create policy rls_auth on public.cliente_segmentos for all using (auth.uid() is not null) with check (auth.uid() is not null);
+-- ligação das entradas de estoque:
+--   alter table public.produto_entradas drop constraint produto_entradas_produto_id_fkey;
+
+-- Desfazer o bloco 5B (as cópias por loja ficam; só as regras voltam a ser abertas):
+--   drop policy rls_filial on public.contratos; create policy rls_auth on public.contratos for all using (auth.uid() is not null) with check (auth.uid() is not null);
+--   drop policy rls_filial on public.permissoes_cargo; create policy so_logados on public.permissoes_cargo for all to authenticated using (true) with check (true);
