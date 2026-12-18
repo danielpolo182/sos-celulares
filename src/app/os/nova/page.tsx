@@ -1027,7 +1027,8 @@ export default function NovaOSPage() {
           <div style={card}>
             <div style={cardTitle}>Assinatura do cliente</div>
             <p style={{ fontSize: 11, color: '#64748b', marginBottom: 8 }}>O cliente assina autorizando o serviço e confirmando as informações.</p>
-            <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
+            {/* flexWrap: em coluna estreita os botões descem para baixo da assinatura, em vez de ficarem cobertos por ela */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-start' }}>
               <div>
                 <div style={{ position: 'relative', display: 'inline-block', border: '1px solid #e2e8f0', borderRadius: 7, background: '#fafafa' }}>
                   <canvas ref={clienteSigRef} width={340} height={74} style={{ display: 'block', cursor: 'crosshair', borderRadius: 7 }}

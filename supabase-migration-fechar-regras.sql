@@ -7,8 +7,8 @@
 -- se algo falhar, nada daquele bloco é aplicado.
 -- Os comandos para desfazer estão no fim do arquivo.
 --
--- Não entram aqui (precisam de decisão): events, contratos,
--- cliente_segmentos, recond_*, filiais, permissões por loja.
+-- Ainda faltam (bloco 5, depois do levantamento que está antes do rodapé):
+-- events, contratos, cliente_segmentos, permissoes_cargo, recond_*, filiais.
 -- ══════════════════════════════════════════════════════════════
 
 
@@ -405,6 +405,51 @@ begin
   raise exception E'RESULTADO DO TESTE (nada foi gravado):%', v_res;
 end;
 $$;
+
+
+-- ──────────────────────────────────────────────────────────────
+-- LEVANTAMENTO PARA O BLOCO 5. Só leitura: não muda nada.
+-- Mostra as regras atuais das tabelas que ainda faltam fechar, se a
+-- proteção por linha está ligada em cada uma, como rodam as funções do
+-- cadastro de loja nova e as ligações da tabela de entradas de estoque.
+-- Rodar e colar o resultado inteiro.
+-- ──────────────────────────────────────────────────────────────
+with tabelas(nome) as (values
+  ('events'), ('contratos'), ('cliente_segmentos'), ('permissoes_cargo'),
+  ('recond_aparelhos'), ('recond_passos'), ('recond_pecas'), ('filiais'), ('empresas'),
+  ('audit_logs'), ('tac_base'), ('produto_precos'), ('fechamentos_dia'),
+  ('configuracoes'), ('fornecedor_pecas'), ('produto_entradas')
+)
+select '1 protecao' as tipo, c.relname::text as tabela,
+       case when c.relrowsecurity then 'ligada' else 'DESLIGADA' end as nome, '' as detalhe
+  from pg_class c join pg_namespace n on n.oid = c.relnamespace
+ where n.nspname = 'public' and c.relkind = 'r' and c.relname in (select nome from tabelas)
+union all
+select '2 regra', p.tablename::text, p.policyname::text,
+       p.cmd || ' | ' || array_to_string(p.roles, ',') || ' | usando: ' || coalesce(p.qual, '-') || ' | conferindo: ' || coalesce(p.with_check, '-')
+  from pg_policies p
+ where p.schemaname = 'public' and p.tablename in (select nome from tabelas)
+union all
+select '3 gatilho', t.tgrelid::regclass::text, t.tgname::text,
+       'chama ' || t.tgfoid::regproc::text
+  from pg_trigger t
+ where not t.tgisinternal
+   and (t.tgrelid = 'auth.users'::regclass
+     or t.tgrelid in (select ('public.' || nome)::regclass from tabelas))
+union all
+select '4 funcao', f.proname::text,
+       case when f.prosecdef then 'roda como dono' else 'roda como quem chama' end,
+       'dono: ' || pg_get_userbyid(f.proowner) || ' | ' || left(regexp_replace(f.prosrc, '\s+', ' ', 'g'), 700)
+  from pg_proc f join pg_namespace n on n.oid = f.pronamespace
+ where (n.nspname = 'public' and f.proname = 'get_filial_id')
+    or f.oid in (select g.tgfoid from pg_trigger g
+                  where not g.tgisinternal
+                    and g.tgrelid in ('auth.users'::regclass, 'public.perfis'::regclass))
+union all
+select '5 ligacao', k.conrelid::regclass::text, k.conname::text, pg_get_constraintdef(k.oid)
+  from pg_constraint k
+ where k.contype = 'f' and k.conrelid = 'public.produto_entradas'::regclass
+order by 1, 2, 3;
 
 
 -- ══════════════════════════════════════════════════════════════
