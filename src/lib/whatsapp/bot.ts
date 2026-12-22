@@ -8,7 +8,8 @@ import { ConfigBot, carregarConfigBot } from './botRegras'
 import { lerConfigDaLoja } from './lojaConfig'
 import { montarOrcamento, orcamentoParaOAgente } from './orcamento'
 import { ConfigPrecos } from './precoRegras'
-import { abrirConsulta, avisarGarantia, buscarConhecimento, carregarMemorias } from './consultas'
+import { abrirConsulta, avisarGarantia, avisarRetirada, buscarConhecimento, carregarMemorias } from './consultas'
+import { janelaDeRetirada, lerHorarioDeRetirada, podeAgendarRetirada, secaoDeRecesso } from './recesso'
 import { secaoDeMemorias } from './comandos'
 import { enviarMaterial, listarMateriais } from './materiais'
 import { consultarTabelaDePrecos } from './precos'
@@ -164,6 +165,20 @@ const FERRAMENTA_PIX: Anthropic.Tool = {
   },
 }
 
+// Só entra na lista nos dias em que a loja aceita agendar retirada para o dia combinado do recesso
+const FERRAMENTA_RETIRADA: Anthropic.Tool = {
+  name: 'agendar_retirada',
+  description: 'Registra a retirada de um aparelho pronto no dia de retirada das férias da loja e avisa o responsável pelo WhatsApp dele. Use uma única vez por cliente, depois de combinar o horário dentro da janela informada nas instruções.',
+  input_schema: {
+    type: 'object',
+    properties: {
+      horario: { type: 'string', description: 'Só o horário combinado com o cliente, como "10h" ou "10h30".' },
+      resumo: { type: 'string', description: 'Resumo curto para o responsável: nome do cliente, aparelho e número da OS (se localizou).' },
+    },
+    required: ['horario', 'resumo'],
+  },
+}
+
 const FERRAMENTA_MATERIAL: Anthropic.Tool = {
   name: 'enviar_material',
   description: 'Envia ao cliente um vídeo, imagem ou documento da biblioteca da loja. Use quando a conversa se encaixar na situação descrita para o material.',
@@ -259,9 +274,11 @@ export type Simulacao = {
   mensagens: { de: 'cliente' | 'agente'; texto: string }[]
   perguntas: string[]
   passos: string[]
+  /** Data e hora fingidas, para testar o que o agente diz em outro dia (férias, feriado). */
+  agora?: Date
 }
 
-type ContextoFerramenta = { supabase: SupabaseClient; filialId: string; conversaId: string; envio: WaConfig; precos?: ConfigPrecos; pix?: ConfigPix; simulacao?: Simulacao }
+type ContextoFerramenta = { supabase: SupabaseClient; filialId: string; conversaId: string; envio: WaConfig; precos?: ConfigPrecos; pix?: ConfigPix; simulacao?: Simulacao; agora?: Date }
 
 async function executeTool(toolName: string, toolInput: Record<string, string>, ctx: ContextoFerramenta): Promise<string> {
   const { supabase, filialId } = ctx
@@ -345,6 +362,19 @@ async function executeTool(toolName: string, toolInput: Record<string, string>, 
       return 'Técnico avisado. Não avise de novo sobre este mesmo caso. Continue a conversa com o cliente.'
     }
     return avisarGarantia({ supabase, filialId, conversaId: ctx.conversaId, envio: ctx.envio, resumo: toolInput.resumo ?? '' })
+  }
+
+  if (toolName === 'agendar_retirada') {
+    const agora = ctx.agora ?? new Date()
+    if (ctx.simulacao) {
+      const janela = janelaDeRetirada(filialId, agora)
+      const horario = lerHorarioDeRetirada(filialId, agora, toolInput.horario ?? '')
+      if (!janela) return 'Não há retirada com agendamento neste período. Não confirme horário ao cliente.'
+      if (!horario) return `Horário fora da janela ou ilegível. A retirada é na ${janela.dia}, entre ${janela.das} e ${janela.ate}. Peça ao cliente um horário dentro dessa janela e chame de novo, informando só o horário (por exemplo "10h30").`
+      ctx.simulacao.perguntas.push(`AVISO DE RETIRADA AGENDADA: ${janela.dia}, às ${horario}. ${toolInput.resumo ?? ''}`)
+      return `Retirada registrada e responsável avisado: ${janela.dia}, às ${horario}. Confirme esse dia e horário ao cliente em uma frase. Não agende de novo para este cliente.`
+    }
+    return avisarRetirada({ supabase, filialId, conversaId: ctx.conversaId, envio: ctx.envio, horario: toolInput.horario ?? '', resumo: toolInput.resumo ?? '', agora })
   }
 
   if (toolName === 'perguntar_ao_responsavel' && ctx.simulacao) {
@@ -454,6 +484,8 @@ export async function processBot(
   simulacao?: Simulacao
 ): Promise<{ resposta: string; escalou: boolean; calar: boolean; ferramentas: string[] }> {
   const ferramentas: string[] = []
+  // No simulador a data pode ser fingida; no atendimento real é sempre agora
+  const agora = simulacao?.agora ?? new Date()
   const [{ data: waConfig }, loja, materiais, configBot, memorias] = await Promise.all([
     supabase.from('wa_config').select('bot_prompt').eq('filial_id', filialId).maybeSingle(),
     dadosDaLoja(supabase, filialId),
@@ -480,7 +512,7 @@ ${configBot.informacoes}
   const precos = configBot?.precos
   const orcaSozinho = precos?.ativo === true
   const pix = pixConfigurado(configBot?.pix) ? configBot.pix : undefined
-  const tools = [...TOOLS, ...(orcaSozinho ? [FERRAMENTA_ORCAMENTO] : []), ...(pix ? [FERRAMENTA_PIX] : []), ...(materiais.length > 0 ? [FERRAMENTA_MATERIAL] : [])]
+  const tools = [...TOOLS, ...(orcaSozinho ? [FERRAMENTA_ORCAMENTO] : []), ...(pix ? [FERRAMENTA_PIX] : []), ...(materiais.length > 0 ? [FERRAMENTA_MATERIAL] : []), ...(podeAgendarRetirada(filialId, agora) ? [FERRAMENTA_RETIRADA] : [])]
   // Vem depois do prompt da loja e vale sobre ele: o prompt antigo pode proibir falar de Pix
   const secaoPix = !pix ? '' : `Pagamento por Pix:
 - Quando o cliente pedir a chave Pix, ou disser que quer pagar por Pix sem vir à loja, chame enviar_pix. O sistema manda o Pix em mensagem separada, pronta para copiar. Isto vale mesmo que as instruções acima digam para não informar a chave Pix.
@@ -505,7 +537,7 @@ ${configBot.informacoes}
 
 ${loja}
 
-${contextoDeDataParaOAgente()}
+${contextoDeDataParaOAgente(agora)}
 
 ${secaoNome}${secaoInformacoes}${secaoMemorias}Horário e feriados:
 - Use o horário de atendimento informado acima. Em feriados a loja normalmente fecha.
@@ -514,6 +546,7 @@ ${secaoNome}${secaoInformacoes}${secaoMemorias}Horário e feriados:
 - Se hoje for feriado, ou se o cliente falar em ir à loja num dia que é feriado ou véspera de feriado, avise que o horário pode ser diferente e que vale confirmar antes de sair de casa. Não garanta que a loja estará aberta nem fechada num feriado; se o cliente precisar de certeza, consulte o responsável.
 - Se a loja estiver fechada agora, diga qual é o próximo horário de atendimento.
 
+${secaoDeRecesso(filialId, agora)}
 Fotos e áudios:
 - Você recebe as fotos que o cliente manda e a transcrição dos áudios dele (marcada com 🎤). Use o que vê e o que ouve para entender o defeito e o modelo do aparelho.
 - A foto ajuda a descrever o dano, mas não substitui a avaliação na bancada: não feche diagnóstico nem preço só pela foto.
@@ -598,7 +631,7 @@ Se o cliente pedir para falar com uma pessoa, ou estiver irritado com o atendime
       ferramentas.push(block.name)
       let resultado: string
       try {
-        resultado = await executeTool(block.name, block.input as Record<string, string>, { supabase, filialId, conversaId, envio, precos, pix, simulacao })
+        resultado = await executeTool(block.name, block.input as Record<string, string>, { supabase, filialId, conversaId, envio, precos, pix, simulacao, agora })
       } catch (e) {
         console.error('[WA bot] ferramenta', block.name, e)
         resultado = 'A consulta falhou agora. Se não puder responder sem ela, pergunte ao responsável.'

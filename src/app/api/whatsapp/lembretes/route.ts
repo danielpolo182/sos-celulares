@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { atualizarCatalogoFix } from '@/lib/fornecedores'
 import { buscarConfigEnvio } from '@/lib/whatsapp/config'
 import { avisoDeRetiradaDevido, lerConfigAvisos } from '@/lib/whatsapp/avisos'
+import { emRecesso } from '@/lib/whatsapp/recesso'
 import {
   COLUNAS_OS_AVISO, OsParaAviso, carregarInfoLoja, clienteDeServico, enviarAvisoOS,
 } from '@/lib/whatsapp/notify'
@@ -37,6 +38,8 @@ export async function GET(request: NextRequest) {
   for (const filial of filiais ?? []) {
     const config = lerConfigAvisos(filial.avisos)
     if (!config.lembrete && !config.ultimo_aviso) continue
+    // Loja fechada por férias: lembrete de "venha retirar" não sai. Na volta, o que ficou devido é enviado.
+    if (emRecesso(filial.filial_id)) { console.log('[WA lembretes] loja em recesso, lembretes parados', String(filial.filial_id).slice(0, 8)); continue }
 
     const envio = await buscarConfigEnvio(supabase, filial.filial_id)
     if (!envio) continue

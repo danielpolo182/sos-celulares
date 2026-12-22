@@ -6,6 +6,7 @@ import { SupabaseClient } from '@supabase/supabase-js'
 import { sendMessage, sendMessageIds, sendTemplateIds, variantesDeTelefone, WaConfig } from './send'
 import { ConfigBot, carregarConfigBot, liberarBot, mesmoTelefone, pausaEhManual } from './botRegras'
 import { janelaAberta } from './janela'
+import { janelaDeRetirada, lerHorarioDeRetirada, textoDoAvisoDeRetirada } from './recesso'
 import { registrarNaConversa } from './notify'
 import { interpretarMensagemDoResponsavel, redigirRespostaAoCliente } from './bot'
 import { Citacao, MARCA_RESOLVIDA_POR_FORA, decidirAcao, textoDaConfirmacao, textoDaLista } from './consultaIntencao'
@@ -178,6 +179,48 @@ export async function avisarGarantia(args: {
     return 'Não foi possível avisar o técnico agora. Continue orientando o cliente a levar o aparelho à loja o quanto antes.'
   }
   return 'Técnico avisado. Não avise de novo sobre este mesmo caso. Continue a conversa com o cliente.'
+}
+
+/**
+ * Ferramenta do agente durante o recesso: registra a retirada que o cliente marcou
+ * para o dia combinado, avisando o responsável pelo WhatsApp. É só um aviso.
+ */
+export async function avisarRetirada(args: {
+  supabase: SupabaseClient
+  filialId: string
+  conversaId: string
+  envio: WaConfig
+  horario: string
+  resumo: string
+  agora?: Date
+}): Promise<string> {
+  const { supabase, filialId, conversaId, envio } = args
+  const agora = args.agora ?? new Date()
+  const janela = janelaDeRetirada(filialId, agora)
+  const horario = lerHorarioDeRetirada(filialId, agora, args.horario)
+  if (!janela) return 'Não há retirada com agendamento neste período. Não confirme horário ao cliente.'
+  if (!horario) return `Horário fora da janela ou ilegível. A retirada é na ${janela.dia}, entre ${janela.das} e ${janela.ate}. Peça ao cliente um horário dentro dessa janela e chame de novo, informando só o horário (por exemplo "10h30").`
+  const resumo = args.resumo.trim().slice(0, 600)
+  if (!resumo) return 'Informe o resumo: nome do cliente, aparelho e número da OS (se localizou).'
+
+  const config = await carregarConfigBot(supabase, filialId)
+  const falhou = 'Não foi possível registrar o agendamento agora. Não confirme o horário: diga ao cliente que você vai confirmar e use perguntar_ao_responsavel para pedir a confirmação da retirada.'
+  if (!config?.dono_telefone) return falhou
+  const dono = comDDI(config.dono_telefone)
+
+  const cliente = await clienteDaConversa(supabase, conversaId)
+  const texto = textoDoAvisoDeRetirada(filialId, agora, { horario, cliente: cliente.rotulo, resumo })
+  try {
+    // Fora da janela de 24h só sai modelo aprovado: o aviso vai no corpo do modelo de consulta
+    const ids = (await janelaAberta(supabase, filialId, dono))
+      ? await sendMessageIds(envio, dono, texto)
+      : await sendTemplateIds(envio, dono, MODELO_CONSULTA, [umaLinha(cliente.rotulo, 80), umaLinha(`RETIRADA AGENDADA, não precisa responder. ${janela.dia}, às ${horario}. ${resumo}`, 800)])
+    try { await registrarNaConversa(supabase, filialId, dono, null, texto, ids[0] ?? null) } catch { /* histórico não é crítico */ }
+  } catch (e) {
+    console.error('[WA retirada] aviso ao responsável', e instanceof Error ? e.message : e)
+    return falhou
+  }
+  return `Retirada registrada e responsável avisado: ${janela.dia}, às ${horario}. Confirme esse dia e horário ao cliente em uma frase. Não agende de novo para este cliente.`
 }
 
 /**

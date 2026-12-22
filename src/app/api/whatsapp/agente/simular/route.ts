@@ -20,7 +20,7 @@ export async function POST(req: Request) {
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
 
-  const corpo = await req.json().catch(() => null) as { mensagens?: { de?: string; texto?: string }[] } | null
+  const corpo = await req.json().catch(() => null) as { mensagens?: { de?: string; texto?: string }[]; agora?: string } | null
   const mensagens = (corpo?.mensagens ?? [])
     .map(m => ({ de: m.de === 'agente' ? ('agente' as const) : ('cliente' as const), texto: String(m.texto ?? '').trim().slice(0, 2000) }))
     .filter(m => m.texto)
@@ -34,7 +34,9 @@ export async function POST(req: Request) {
   const filialId = String(wa?.filial_id ?? '')
   if (!filialId) return NextResponse.json({ error: 'Loja sem WhatsApp configurado.' }, { status: 400 })
 
-  const simulacao: Simulacao = { mensagens, perguntas: [], passos: [] }
+  // Data fingida (opcional), para ver o que o agente diz em outro dia: férias, feriado
+  const fingida = corpo?.agora ? new Date(String(corpo.agora)) : null
+  const simulacao: Simulacao = { mensagens, perguntas: [], passos: [], ...(fingida && !isNaN(fingida.getTime()) ? { agora: fingida } : {}) }
   const inicio = Date.now()
   const segundos = () => Math.round((Date.now() - inicio) / 100) / 10
 
